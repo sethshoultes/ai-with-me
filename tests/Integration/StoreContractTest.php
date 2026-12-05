@@ -155,6 +155,17 @@ abstract class StoreContractTest extends WP_UnitTestCase {
 		$this->assertNotNull( $this->store()->get( $r->id ) );
 	}
 
+	public function test_an_id_with_a_trailing_newline_is_refused_everywhere(): void {
+		$r   = $this->record();
+		$bad = $r->id . "\n";
+		$this->assertWPError( $this->store()->put( new Record( $bad, 1, array(), 'x', $r->created, $r->updated ) ) );
+		$this->assertSame( array( 'added' => 0, 'skipped' => 0, 'refused' => 1 ), $this->store()->import( array( new Record( $bad, 1, array(), 'x', $r->created, $r->updated ) ) ) );
+		$this->store()->put( $r );
+		$this->assertNull( $this->store()->get( $bad ) );
+		$this->assertFalse( $this->store()->delete( $bad ) );
+		$this->assertNotNull( $this->store()->get( $r->id ) );
+	}
+
 	public function test_scopes_differing_only_in_case_are_separate(): void {
 		$r = $this->record();
 		$this->store( 'Acme/acme.php|notes' )->put( $r );
