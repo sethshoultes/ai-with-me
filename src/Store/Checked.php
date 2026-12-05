@@ -23,6 +23,9 @@ final class Checked implements Store {
 
 	private const TIME = '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D';
 
+	/** wp_is_uuid() has no /D, so its $ also matches before a trailing newline. */
+	private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
+
 	/** @param array<string,string> $fields Declared fields, name => type. */
 	public function __construct( private readonly Provider $inner, private readonly array $fields ) {}
 
@@ -34,7 +37,7 @@ final class Checked implements Store {
 
 	/** The first thing wrong with $r, or null. */
 	public function problem( Record $r ): ?string {
-		if ( ! wp_is_uuid( $r->id ) ) {
+		if ( 1 !== preg_match( self::UUID, $r->id ) ) {
 			return 'id is not a UUID';
 		}
 		if ( $r->owner < 1 ) {
@@ -127,7 +130,7 @@ final class Checked implements Store {
 	}
 
 	public function get( string $id ): Record|null|WP_Error {
-		return wp_is_uuid( $id ) ? $this->inner->get( $id ) : null;
+		return 1 === preg_match( self::UUID, $id ) ? $this->inner->get( $id ) : null;
 	}
 
 	public function query( array $where, int $limit ): array|WP_Error {
@@ -139,7 +142,7 @@ final class Checked implements Store {
 	}
 
 	public function delete( string $id ): bool|WP_Error {
-		return wp_is_uuid( $id ) ? $this->inner->delete( $id ) : false;
+		return 1 === preg_match( self::UUID, $id ) ? $this->inner->delete( $id ) : false;
 	}
 
 	public function count( array $where ): int|WP_Error {
