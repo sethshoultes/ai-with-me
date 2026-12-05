@@ -1,1 +1,0 @@
-{"version":1,"features":["ping"],"tools":[{"name":"acme/ping","feature":"ping","label":"L","description":"D","input_schema":{"type":"object"},"output_schema":{"type":"object","additionalProperties":false,"properties":{}},"annotations":{"readonly":true,"destructive":false,"idempotent":true}}]}

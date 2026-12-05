@@ -1,8 +1,0 @@
-{
-	"name": "ai-with-me",
-	"private": true,
-	"license": "GPL-2.0-or-later",
-	"devDependencies": {
-		"@wordpress/env": "^10.0.0"
-	}
-}

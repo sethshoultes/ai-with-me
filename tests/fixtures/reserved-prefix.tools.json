@@ -1,1 +1,0 @@
-{"version":1,"features":["notes"],"tools":[{"name":"ai-with-me/remember","feature":"notes","label":"Remember","description":"D","input_schema":{"type":"object","additionalProperties":false,"properties":{}},"output_schema":{"type":"object","additionalProperties":false,"properties":{}},"annotations":{"readonly":true,"destructive":false,"idempotent":true}}]}
