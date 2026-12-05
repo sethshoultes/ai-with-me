@@ -133,7 +133,7 @@ final class Metadata {
 	}
 
 	/** Plain permalinks: the REST URL carries a query. */
-	private static function plain(): bool {
+	public static function plain(): bool {
 		return null !== wp_parse_url( rest_url( Plugin::REST_NS ), PHP_URL_QUERY );
 	}
 

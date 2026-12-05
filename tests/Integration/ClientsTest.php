@@ -130,7 +130,6 @@ class ClientsTest extends WP_UnitTestCase {
 			array( 'https://claude.ai/api/mcp/../evil', false ),
 			array( 'https://claude.ai/api/mcp/%2e%2e/evil', false ),
 			array( 'https://claude.ai\\@evil.com/api/mcp/x', false ),
-			array( 'https://user@claude.ai/api/mcp/x', false ),
 			array( 'https://claude.ai/api/mcp/x#f', false ),
 			array( 'https://chatgpt.com/connector_platform_oauth_redirect', true ),
 			array( 'https://chatgpt.com/connector_platform_oauth_redirect/', false ),
@@ -143,6 +142,14 @@ class ClientsTest extends WP_UnitTestCase {
 			array( 'http://[::1]:8080/cb', true ),
 			array( 'https://example.com/cb', false ),
 		);
+	}
+
+	public function test_userinfo_is_refused_on_an_allowed_host(): void {
+		$allow = static fn( $ok, $uri ) => 'https://app.example.com/cb' === $uri;
+		add_filter( 'aiwm_allowed_redirect', $allow, 10, 2 );
+		$this->assertTrue( Redirects::is_allowed( 'https://app.example.com/cb' ) );
+		$this->assertFalse( Redirects::is_allowed( 'https://user@app.example.com/cb' ) );
+		remove_filter( 'aiwm_allowed_redirect', $allow, 10 );
 	}
 
 	public function test_trailing_dot_segments_markup_and_characters_a_browser_rewrites_are_refused(): void {
@@ -244,19 +251,19 @@ class ClientsTest extends WP_UnitTestCase {
 	}
 
 	public function test_dcr_is_rate_limited_per_ipv6_64(): void {
-		$_SERVER['REMOTE_ADDR'] = '2600:1f18:1:2::1';
+		$_SERVER['REMOTE_ADDR'] = '2001:db8:0:2::1';
 		for ( $i = 0; $i < 60; $i++ ) {
 			$this->assertNotWPError( $this->register() );
 		}
-		$_SERVER['REMOTE_ADDR'] = '2600:1f18:1:2:ffff:ffff:ffff:fffe';
+		$_SERVER['REMOTE_ADDR'] = '2001:db8:0:2:ffff:ffff:ffff:fffe';
 		$r                      = $this->register();
 		$this->assertWPError( $r );
 		$this->assertSame( 'too_many_requests', $r->get_error_code() );
 		$this->assertSame( 429, $r->get_error_data()['status'] );
 
-		$_SERVER['REMOTE_ADDR'] = '2600:1f18:1:3::1';
+		$_SERVER['REMOTE_ADDR'] = '2001:db8:0:3::1';
 		$this->assertNotWPError( $this->register(), 'the next /64 has its own count' );
-		$this->assertSame( '2600:1f18:1:2::/64', RateLimit::bucket( '2600:1f18:1:2:abcd::9' ) );
+		$this->assertSame( '2001:db8:0:2::/64', RateLimit::bucket( '2001:db8:0:2:abcd::9' ) );
 		$this->assertSame( '198.51.100.4', RateLimit::bucket( '::ffff:198.51.100.4' ) );
 	}
 
@@ -519,6 +526,39 @@ class ClientsTest extends WP_UnitTestCase {
 		$this->assertSame( 2, $this->http_calls );
 		$this->assertSame( 0, Clients::prune() );
 		$this->assertIsArray( Clients::find( self::CIMD_URL ) );
+	}
+
+	public function test_a_cached_lookup_writes_nothing_for_a_user_who_cannot_edit_posts(): void {
+		global $wpdb;
+		$this->serve( self::CIMD_URL, $this->doc() );
+		$c      = Clients::find( self::CIMD_URL, true );
+		$old    = gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS - 60 );
+		$writes = 0;
+		$table  = Clients::table();
+		add_filter(
+			'query',
+			function ( $q ) use ( &$writes, $table ) {
+				if ( preg_match( '/^\s*(UPDATE|INSERT\s+INTO)\s+`?' . preg_quote( $table, '/' ) . '`?\s/i', $q ) ) {
+					++$writes;
+				}
+				return $q;
+			}
+		);
+		$wpdb->update( $table, array( 'created_at' => $old ), array( 'client_id' => self::CIMD_URL ) ); // phpcs:ignore WordPress.DB
+		$writes = 0;
+
+		foreach ( array( 0, self::factory()->user->create( array( 'role' => 'subscriber' ) ) ) as $user ) {
+			wp_set_current_user( $user );
+			$this->assertSame( $c, Clients::find( self::CIMD_URL, true ), "user $user" );
+			$this->assertSame( 0, $writes, "user $user" );
+		}
+		$this->assertSame( $old, $wpdb->get_var( $wpdb->prepare( 'SELECT created_at FROM %i WHERE client_id = %s', $table, self::CIMD_URL ) ) ); // phpcs:ignore WordPress.DB
+
+		// The control: an editor's cached lookup refreshes the row.
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( $c, Clients::find( self::CIMD_URL, true ) );
+		$this->assertSame( 1, $writes );
+		$this->assertSame( 1, $this->http_calls, 'served from the cache' );
 	}
 
 	public function test_a_cached_cimd_client_whose_row_was_pruned_is_stored_again(): void {

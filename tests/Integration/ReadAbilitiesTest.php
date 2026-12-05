@@ -31,6 +31,23 @@ class ReadAbilitiesTest extends WP_UnitTestCase {
 		$this->assertSame( home_url( '/' ), $info['url'] );
 	}
 
+	public function test_site_info_reports_version_contract_and_switched_on_features(): void {
+		$this->user( 'editor' );
+		$info = wp_get_ability( 'ai-with-me/site-info' )->execute( array() );
+		$this->assertSame(
+			array(
+				'version'  => \AIWithMe\Plugin::VERSION,
+				'contract' => \AIWithMe\Features::CONTRACT,
+				'features' => array( 'read', 'drafts', 'images', 'terms' ),
+			),
+			$info['plugin']
+		);
+
+		update_option( \AIWithMe\Features::OPTION, array( \AIWithMe\Features::switch_key( 'images' ) => false ) );
+		$info = wp_get_ability( 'ai-with-me/site-info' )->execute( array() );
+		$this->assertSame( array( 'read', 'drafts', 'terms' ), $info['plugin']['features'] );
+	}
+
 	public function test_subscriber_cannot_run_any_read_ability(): void {
 		$this->user( 'subscriber' );
 		$post = self::factory()->post->create();

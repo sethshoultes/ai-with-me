@@ -22,6 +22,9 @@ final class Tokens {
 	public const REFRESH_TTL   = 30 * DAY_IN_SECONDS;
 	public const REFRESH_GRACE = 30;
 
+	/** How long a revoked grant is kept, for the connections screen, before the daily job deletes it. */
+	public const REVOKED_KEEP = 30 * DAY_IN_SECONDS;
+
 	/** Seconds between last_used stamps on a grant, so a busy token does not write on every request. */
 	private const STAMP_EVERY = MINUTE_IN_SECONDS;
 
@@ -90,12 +93,12 @@ final class Tokens {
 
 	/**
 	 * The grant behind a live access token, or null for an unknown, expired or revoked token, a refresh token or a
-	 * revoked grant. abilities is the names served now from the stored approvals (Features::served_names()). Stamps
-	 * the grant's last_used at most once a minute.
+	 * revoked grant. abilities is the names served now from the stored approvals (Features::served_names()). With
+	 * $stamp, stamps the grant's last_used at most once a minute; without it, writes nothing.
 	 *
 	 * @return object{grant_id: int, user_id: int, client_id: string, abilities: string[]}|null
 	 */
-	public static function validate_access( string $token ): ?object {
+	public static function validate_access( string $token, bool $stamp = true ): ?object {
 		global $wpdb;
 		$now = self::now();
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -111,8 +114,10 @@ final class Tokens {
 		if ( null === $row ) {
 			return null;
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET last_used = %s WHERE id = %d AND (last_used IS NULL OR last_used < %s)', self::grants(), $now, $row->id, gmdate( 'Y-m-d H:i:s', time() - self::STAMP_EVERY ) ) );
+		if ( $stamp ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET last_used = %s WHERE id = %d AND (last_used IS NULL OR last_used < %s)', self::grants(), $now, $row->id, gmdate( 'Y-m-d H:i:s', time() - self::STAMP_EVERY ) ) );
+		}
 		$abilities = json_decode( (string) $row->abilities, true );
 		return (object) array(
 			'grant_id'  => (int) $row->id,
@@ -154,7 +159,7 @@ final class Tokens {
 		if ( 1 === $claimed ) {
 			// Revoked before the insert, so the new pair's own access token is never caught by it.
 			self::revoke_children( (int) $row->id, 'access' );
-			return self::issue_pair( (int) $row->grant_id, (int) $row->id );
+			return self::issue_or_release( (int) $row->grant_id, (int) $row->id );
 		}
 
 		// 2. A retry: the row was used moments ago, is not revoked, and its grant is live.
@@ -177,7 +182,7 @@ final class Tokens {
 					return self::invalid_grant();
 				}
 				self::revoke_children( (int) $row->id, 'access' );
-				return self::issue_pair( (int) $row->grant_id, (int) $row->id );
+				return self::issue_or_release( (int) $row->grant_id, (int) $row->id );
 			}
 		}
 
@@ -186,6 +191,22 @@ final class Tokens {
 			self::revoke_grant( (int) $row->grant_id );
 		}
 		return self::invalid_grant();
+	}
+
+	/**
+	 * Issues the pair for a claimed refresh row. When the insert fails the claim is released, so the client's retry
+	 * of the same token is a fresh claim rather than reuse.
+	 *
+	 * @return array<string,mixed>|WP_Error
+	 */
+	private static function issue_or_release( int $grant_id, int $row_id ): array|WP_Error {
+		$pair = self::issue_pair( $grant_id, $row_id );
+		if ( is_wp_error( $pair ) ) {
+			global $wpdb;
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET used_at = NULL WHERE id = %d', self::tokens(), $row_id ) );
+		}
+		return $pair;
 	}
 
 	/** RFC 7009. An access token is revoked alone; a refresh token revokes its grant. Another client's token is left. */
@@ -227,6 +248,16 @@ final class Tokens {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE expires_at <= %s', self::tokens(), self::now() ) );
+	}
+
+	/** Deletes grants revoked more than REVOKED_KEEP ago, with their tokens. Returns how many grants. */
+	public static function purge_revoked(): int {
+		global $wpdb;
+		$before = gmdate( 'Y-m-d H:i:s', time() - self::REVOKED_KEEP );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( $wpdb->prepare( 'DELETE t FROM %i t JOIN %i g ON g.id = t.grant_id WHERE g.revoked_at < %s', self::tokens(), self::grants(), $before ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE revoked_at < %s', self::grants(), $before ) );
 	}
 
 	/** A token row with its grant's client and revocation, by hash. */

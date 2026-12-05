@@ -7,6 +7,9 @@
 
 namespace AIWithMe\Abilities;
 
+use AIWithMe\Features;
+use AIWithMe\Plugin;
+
 defined( 'ABSPATH' ) || exit;
 
 final class SiteInfo {
@@ -36,6 +39,21 @@ final class SiteInfo {
 				'id'           => (int) $user->ID,
 				'display_name' => (string) $user->display_name,
 			),
+			'plugin'      => self::plugin(),
+		);
+	}
+
+	/**
+	 * The plugin version, the feature contract version and the switched-on features, as site-info and the MCP
+	 * initialize result report them.
+	 *
+	 * @return array{version: string, contract: int, features: string[]}
+	 */
+	public static function plugin(): array {
+		return array(
+			'version'  => Plugin::VERSION,
+			'contract' => Features::CONTRACT,
+			'features' => array_column( Features::listed(), 'id' ),
 		);
 	}
 

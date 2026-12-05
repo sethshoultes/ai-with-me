@@ -216,4 +216,31 @@ class PluginTest extends WP_UnitTestCase {
 		global $wpdb;
 		$this->assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\\_rl\\_%' OR option_name LIKE 'aiwm\\_consent\\_%' OR option_name LIKE 'aiwm\\_code\\_%' OR option_name LIKE '%transient%aiwm\\_cimd\\_%'" ) ); // phpcs:ignore WordPress.DB
 	}
+
+	/**
+	 * The tests load classes through Composer's autoloader; a real site has only the require_once lines, in the main
+	 * file or in a source file that loads a sibling late.
+	 */
+	public function test_every_class_outside_updates_is_required(): void {
+		$root     = dirname( __DIR__, 2 );
+		$files    = array( $root . '/ai-with-me.php' );
+		$required = array();
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root . '/src', FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			$files[] = $file->getPathname();
+		}
+		foreach ( $files as $file ) {
+			preg_match_all( "#require_once __DIR__ \\. '([^']+)';#", (string) file_get_contents( $file ), $m ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			foreach ( $m[1] as $target ) {
+				$required[] = dirname( $file ) . $target;
+			}
+		}
+		$checked = 0;
+		foreach ( array_slice( $files, 1 ) as $file ) {
+			if ( ! str_starts_with( $file, $root . '/src/Updates/' ) ) { // Loaded by src/Updates/load.php, which the wordpress.org build strips.
+				$this->assertContains( $file, $required, substr( $file, strlen( $root ) ) );
+				++$checked;
+			}
+		}
+		$this->assertGreaterThan( 20, $checked, 'the walk found the source files' );
+	}
 }

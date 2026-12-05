@@ -84,14 +84,14 @@ final class Markdown {
 	 */
 	public static function to_blocks( string $markdown ): string {
 		if ( strlen( $markdown ) > self::MAX_BYTES ) {
-			throw new MarkdownTooComplex( 'Markdown is longer than ' . self::MAX_BYTES . ' bytes.' );
+			throw new MarkdownTooComplex( esc_html( 'Markdown is longer than ' . self::MAX_BYTES . ' bytes.' ) );
 		}
 		$markdown    = self::clean_utf8( $markdown );
 		self::$depth = 0;
 		$lines       = explode( "\n", str_replace( array( "\r\n", "\r" ), "\n", $markdown ) );
 		$blocks      = self::parse_blocks( $lines );
 		if ( ! $blocks ) {
-			throw new EmptyMarkdown( 'Markdown produced no blocks.' );
+			throw new EmptyMarkdown( esc_html( 'Markdown produced no blocks.' ) );
 		}
 		return implode( "\n\n", $blocks );
 	}
@@ -106,7 +106,7 @@ final class Markdown {
 		}
 		$fixed = function_exists( 'iconv' ) ? iconv( 'UTF-8', 'UTF-8//IGNORE', $text ) : false;
 		if ( false === $fixed ) {
-			throw new MarkdownTooComplex( 'Markdown is not valid UTF-8 and cannot be repaired.' );
+			throw new MarkdownTooComplex( esc_html( 'Markdown is not valid UTF-8 and cannot be repaired.' ) );
 		}
 		return $fixed;
 	}
@@ -346,7 +346,7 @@ final class Markdown {
 	private static function enter(): void {
 		if ( ++self::$depth > self::MAX_DEPTH ) {
 			self::$depth = 0;
-			throw new MarkdownTooComplex( 'Markdown is nested deeper than ' . self::MAX_DEPTH . ' levels.' );
+			throw new MarkdownTooComplex( esc_html( 'Markdown is nested deeper than ' . self::MAX_DEPTH . ' levels.' ) );
 		}
 	}
 
@@ -534,7 +534,7 @@ final class Markdown {
 				return "<{$tag}>" . self::render_inline( (string) $m[ $group . '_body' ] ) . "</{$tag}>";
 			}
 		}
-		throw new \LogicException( 'Every inline alternative is handled above.' );
+		throw new \LogicException( esc_html( 'Every inline alternative is handled above.' ) );
 	}
 
 	// --- serialization ---

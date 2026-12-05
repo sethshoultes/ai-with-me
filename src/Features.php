@@ -380,6 +380,16 @@ final class Features {
 	}
 
 	/**
+	 * Every accepted feature, switched on or not, in registration order, for the switches on the connections screen.
+	 *
+	 * @return array<int,array{id: string, label: string, consent: string, core: bool, plugin_name: string, provider: string, slug: string}>
+	 */
+	public static function all(): array {
+		wp_get_abilities(); // As in listed().
+		return array_values( self::$features );
+	}
+
+	/**
 	 * The switched-on features as the consent page lists them, in registration order.
 	 *
 	 * @return array<int,array{id: string, label: string, consent: string, core: bool, plugin_name: string, provider: string, slug: string, tools: array<string,array>}>

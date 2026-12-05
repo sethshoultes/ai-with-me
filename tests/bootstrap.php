@@ -17,6 +17,8 @@ require_once $aiwm_tests_dir . '/includes/functions.php';
 tests_add_filter(
 	'muplugins_loaded',
 	static function () {
+		// The plugin requires the MCP Adapter, so it loads first, as WordPress would load an active dependency.
+		require WP_PLUGIN_DIR . '/mcp-adapter/mcp-adapter.php';
 		require dirname( __DIR__ ) . '/ai-with-me.php';
 	}
 );

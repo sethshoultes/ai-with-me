@@ -134,7 +134,8 @@ final class Clients {
 	}
 
 	/**
-	 * Deletes clients that never got a grant within a day of registering. Returns how many.
+	 * Deletes clients with no grant, never given one or left with none by Tokens::purge_revoked(), once a day has
+	 * passed since they registered or were last looked up. Returns how many.
 	 *
 	 * @param int $age Seconds a client may wait for its first grant.
 	 */

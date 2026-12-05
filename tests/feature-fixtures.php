@@ -156,7 +156,7 @@ trait Aiwm_Feature_Fixtures {
 	}
 
 	/** Registers an ability directly, outside the contract. */
-	private function register_outside( string $name, string $category ): void {
+	private function register_outside( string $name, string $category, ?Closure $execute = null ): void {
 		$this->snapshot_registry();
 		wp_get_abilities();
 		global $wp_current_filter;
@@ -167,7 +167,7 @@ trait Aiwm_Feature_Fixtures {
 				'label'               => 'Outsider',
 				'description'         => 'Registered without the contract.',
 				'category'            => $category,
-				'execute_callback'    => static fn() => array(),
+				'execute_callback'    => $execute ?? static fn() => array(),
 				'permission_callback' => static fn() => true,
 				'meta'                => array( 'annotations' => array( 'destructive' => false ) ),
 			)

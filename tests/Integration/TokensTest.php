@@ -200,6 +200,138 @@ class TokensTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_replayed_code_revokes_the_grant_it_produced(): void {
+		$params = $this->exchange_params_with_code( $this->code() );
+		$first  = $this->token( $params );
+		$this->assertSame( 200, $first['_status'] );
+		$other = $this->exchange();
+
+		$this->assertSame( 'invalid_grant', $this->token( $params )['error'] );
+		$this->assertNotNull( $this->revoked_at( $this->grant_of( $first ) ) );
+		$this->assertNull( Tokens::validate_access( $first['access_token'] ) );
+		$this->assertSame( 'invalid_grant', $this->refresh( $first['refresh_token'] )['error'] );
+		// The control: a grant from another code is untouched.
+		$this->assertNotNull( Tokens::validate_access( $other['access_token'] ) );
+	}
+
+	/**
+	 * A replay that lands while the first redemption is still creating its grant finds the tombstone, and that grant
+	 * ends revoked whichever request finishes first. The replay is run from inside the grant INSERT.
+	 */
+	public function test_a_replay_racing_the_first_redemption_finds_the_tombstone(): void {
+		global $wpdb;
+		$params = $this->exchange_params_with_code( $this->code() );
+		$replay = null;
+		$race   = function ( $query ) use ( &$replay, &$race, $params, $wpdb ) {
+			if ( null === $replay && str_starts_with( $query, "INSERT INTO `{$wpdb->prefix}aiwm_grants`" ) ) {
+				remove_filter( 'query', $race );
+				$replay = $this->token( $params );
+			}
+			return $query;
+		};
+		add_filter( 'query', $race );
+		$first = $this->token( $params );
+		remove_filter( 'query', $race );
+
+		$this->assertNotNull( $replay, 'the replay ran inside the first redemption' );
+		$this->assertSame( 'invalid_grant', $replay['error'] );
+		$this->assertSame( 'invalid_grant', $first['error'] ?? null, 'the first redemption is refused too' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertSame( '0', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE revoked_at IS NULL', $wpdb->prefix . 'aiwm_grants' ) ), 'no grant from the replayed code stays live' );
+
+		// The control: the same code with no replay is a plain success.
+		$this->assertSame( 200, $this->token( $this->exchange_params_with_code( $this->code() ) )['_status'] );
+	}
+
+	/**
+	 * A replay that lands just after the first redemption has consumed the code (before any later query of that
+	 * redemption) still finds the tombstone: consuming the code and writing the tombstone are one step.
+	 */
+	public function test_a_replay_right_after_the_code_is_consumed_finds_the_tombstone(): void {
+		global $wpdb;
+		$code     = $this->code();
+		$params   = $this->exchange_params_with_code( $code );
+		$row      = 'aiwm_code_' . hash( 'sha256', $code ) . '_';
+		$consumed = false;
+		$replay   = null;
+		$race     = function ( $query ) use ( &$consumed, &$replay, &$race, $params, $row ) {
+			if ( $consumed ) {
+				remove_filter( 'query', $race );
+				$replay = $this->token( $params );
+			} elseif ( str_contains( $query, $row ) && preg_match( '/^\s*(DELETE|UPDATE)\b/i', $query ) ) {
+				$consumed = true;
+			}
+			return $query;
+		};
+		add_filter( 'query', $race );
+		$first = $this->token( $params );
+		remove_filter( 'query', $race );
+
+		$this->assertNotNull( $replay, 'the replay ran right after the code was consumed' );
+		$this->assertSame( 'invalid_grant', $replay['error'] );
+		$this->assertSame( 'invalid_grant', $first['error'] ?? null, 'the first redemption is refused too' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertSame( '0', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE revoked_at IS NULL', $wpdb->prefix . 'aiwm_grants' ) ) );
+	}
+
+	/** A tombstone that cannot be written is a server fault, reported as one, and no grant is created. */
+	public function test_a_failed_tombstone_write_is_server_error_and_creates_no_grant(): void {
+		global $wpdb;
+		$params = $this->exchange_params_with_code( $this->code() );
+		$break  = static function ( $query ) {
+			// The tombstone's own name, unescaped, appears only where it is written.
+			return str_contains( $query, "'aiwm_code_spent_" ) ? 'SELECT * FROM aiwm_no_such_table_x' : $query;
+		};
+		add_filter( 'query', $break );
+		$wpdb->suppress_errors( true );
+		$reply = $this->token( $params );
+		$wpdb->suppress_errors( false );
+		remove_filter( 'query', $break );
+
+		$this->assertSame( 500, $reply['_status'] );
+		$this->assertSame( 'server_error', $reply['error'] );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertSame( '0', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $wpdb->prefix . 'aiwm_grants' ) ), 'no grant, live or dead' );
+
+		// The control: with the write working, the same kind of request succeeds.
+		$this->assertSame( 200, $this->token( $this->exchange_params_with_code( $this->code() ) )['_status'] );
+	}
+
+	/**
+	 * The first redemption names its grant on the tombstone between the replay's read of it and the replay's delete.
+	 * The replay must revoke that grant, not the stale "no grant yet" it read, and leave none live.
+	 */
+	public function test_a_replay_revokes_the_grant_named_between_its_read_and_its_delete(): void {
+		$code  = $this->code();
+		$first = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
+		$this->assertIsArray( $first );
+		$grant = Tokens::create_grant( $this->client_id, $first['user_id'], $first['abilities'] );
+
+		$named = null;
+		$race  = function ( $query ) use ( &$named, &$race, $code, $grant ) {
+			if ( null === $named && preg_match( '/^\s*DELETE\b/i', $query ) && str_contains( $query, "'aiwm_code_spent_" ) ) {
+				remove_filter( 'query', $race );
+				$named = AuthCodes::spent( $code, $grant );
+			}
+			return $query;
+		};
+		add_filter( 'query', $race );
+		$replay = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
+		remove_filter( 'query', $race );
+
+		$this->assertTrue( $named, 'the first redemption named its grant inside the replay\'s take' );
+		$this->assertWPError( $replay );
+		$this->assertNotNull( $this->revoked_at( $grant ), 'the grant named in between is revoked' );
+
+		// The control: with no race, the replay revokes the grant already named.
+		$code2  = $this->code();
+		$again  = AuthCodes::redeem( $code2, $this->client_id, self::REDIRECT, self::VERIFIER, null );
+		$grant2 = Tokens::create_grant( $this->client_id, $again['user_id'], $again['abilities'] );
+		$this->assertTrue( AuthCodes::spent( $code2, $grant2 ) );
+		$this->assertWPError( AuthCodes::redeem( $code2, $this->client_id, self::REDIRECT, self::VERIFIER, null ) );
+		$this->assertNotNull( $this->revoked_at( $grant2 ) );
+	}
+
 	public function test_create_grant_refuses_a_user_id_below_one(): void {
 		$this->assertSame( 0, Tokens::create_grant( $this->client_id, 0, array() ) );
 		$this->assertGreaterThan( 0, Tokens::create_grant( $this->client_id, $this->editor, array() ) );
@@ -301,6 +433,54 @@ class TokensTest extends WP_UnitTestCase {
 		$this->assertNull( Tokens::validate_access( $p2['access_token'] ) );
 		$this->assertNotNull( Tokens::validate_access( $p3['access_token'] ) );
 		$this->assertSame( 1, $this->live_refresh_count( $grant ) );
+	}
+
+	/** Makes the next pair insert fail once. */
+	private function fail_next_pair_insert(): void {
+		global $wpdb;
+		$table = $wpdb->prefix . 'aiwm_tokens';
+		$once  = true;
+		add_filter(
+			'query',
+			function ( $q ) use ( &$once, $table ) {
+				if ( $once && preg_match( '/^\s*INSERT\s+INTO\s+`?' . preg_quote( $table, '/' ) . '`?\s/i', $q ) ) {
+					$once = false;
+					return 'SELECT * FROM aiwm_no_such_table';
+				}
+				return $q;
+			}
+		);
+	}
+
+	public function test_a_failed_pair_insert_after_the_claim_leaves_the_refresh_token_usable(): void {
+		global $wpdb;
+		$p1 = $this->exchange();
+		$this->fail_next_pair_insert();
+		$wpdb->suppress_errors( true );
+		$failed = $this->refresh( $p1['refresh_token'] );
+		$wpdb->suppress_errors( false );
+		$this->assertSame( 'server_error', $failed['error'] );
+		$this->assertNull( $this->row( $p1['refresh_token'] )->used_at );
+
+		$p2 = $this->refresh( $p1['refresh_token'] );
+		$this->assertSame( 200, $p2['_status'] );
+		$this->assertSame( 1, $this->live_refresh_count( $this->grant_of( $p1 ) ) );
+	}
+
+	public function test_a_failed_pair_insert_on_a_grace_retry_leaves_the_refresh_token_usable(): void {
+		global $wpdb;
+		$p1 = $this->exchange();
+		$this->assertSame( 200, $this->refresh( $p1['refresh_token'] )['_status'] ); // The answer the client lost.
+		$this->fail_next_pair_insert();
+		$wpdb->suppress_errors( true );
+		$failed = $this->refresh( $p1['refresh_token'] );
+		$wpdb->suppress_errors( false );
+		$this->assertSame( 'server_error', $failed['error'] );
+
+		$p3 = $this->refresh( $p1['refresh_token'] );
+		$this->assertSame( 200, $p3['_status'] );
+		$this->assertSame( 1, $this->live_refresh_count( $this->grant_of( $p1 ) ) );
+		$this->assertNull( $this->revoked_at( $this->grant_of( $p1 ) ) );
 	}
 
 	public function test_retry_with_only_an_access_child_gets_no_new_pair(): void {
@@ -517,7 +697,8 @@ class TokensTest extends WP_UnitTestCase {
 		);
 		set_transient( 'aiwm_cimd_' . md5( self::CIMD_URL ), array( 'client' => $client ), HOUR_IN_SECONDS );
 
-		// The authorize step's lookup, served from the cache, then the code, then the daily prune.
+		// The authorize step's lookup by the signed-in user, served from the cache, then the code, then the daily prune.
+		wp_set_current_user( $this->editor );
 		$this->assertIsArray( Clients::find( self::CIMD_URL, true ) );
 		$code = $this->code( self::CIMD_URL );
 		Clients::prune();
@@ -641,6 +822,9 @@ class TokensTest extends WP_UnitTestCase {
 		global $wpdb;
 		$p1    = $this->exchange();
 		$grant = $this->grant_of( $p1 );
+		$this->assertNotNull( Tokens::validate_access( $p1['access_token'], false ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( "SELECT last_used FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $grant ) ), 'a lookup without stamping writes nothing' );
 		$this->assertNotNull( Tokens::validate_access( $p1['access_token'] ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$first = $wpdb->get_var( $wpdb->prepare( "SELECT last_used FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $grant ) );
@@ -667,6 +851,37 @@ class TokensTest extends WP_UnitTestCase {
 		$this->assertNull( $this->row( $p1['access_token'] ) );
 		$this->assertNotNull( $this->row( $p1['refresh_token'] ) );
 		$this->assertNotNull( $this->row( $p2['access_token'] ) );
+	}
+
+	public function test_daily_job_purges_long_revoked_grants_and_then_their_clients(): void {
+		global $wpdb;
+		$long_gone = $this->register()['client_id'];
+		$recent    = $this->register()['client_id'];
+		$old_pair  = $this->exchange( $long_gone );
+		$new_pair  = $this->exchange( $recent );
+		$live      = $this->exchange();
+		Tokens::revoke_grant( $this->grant_of( $old_pair ) );
+		Tokens::revoke_grant( $this->grant_of( $new_pair ) );
+		$grants = "{$wpdb->prefix}aiwm_grants";
+		$past   = static fn( int $s ) => gmdate( 'Y-m-d H:i:s', time() - $s );
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery
+		$wpdb->update( $grants, array( 'revoked_at' => $past( Tokens::REVOKED_KEEP + 60 ) ), array( 'id' => $this->grant_of( $old_pair ) ) );
+		$wpdb->update( $grants, array( 'revoked_at' => $past( Tokens::REVOKED_KEEP - 60 ) ), array( 'id' => $this->grant_of( $new_pair ) ) );
+		foreach ( array( $long_gone, $recent, $this->client_id ) as $client ) {
+			$wpdb->update( Clients::table(), array( 'created_at' => $past( 2 * DAY_IN_SECONDS ) ), array( 'client_id' => $client ) );
+		}
+		$old_grant = $this->grant_of( $old_pair );
+		do_action( 'aiwm_daily' );
+
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE id = %d', $grants, $old_grant ) ) );
+		$this->assertNull( $this->row( $old_pair['refresh_token'] ) );
+		$this->assertNull( Clients::find( $long_gone ) );
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
+		// The controls: a grant revoked less than REVOKED_KEEP ago, and a live one, stay with their clients.
+		$this->assertNotNull( $this->revoked_at( $this->grant_of( $new_pair ) ) );
+		$this->assertNotNull( Clients::find( $recent ) );
+		$this->assertNotNull( Tokens::validate_access( $live['access_token'] ) );
+		$this->assertNotNull( Clients::find( $this->client_id ) );
 	}
 
 	public function test_daily_cron_is_scheduled_on_activation_runs_the_purges_and_is_cleared_on_deactivation(): void {

@@ -48,6 +48,7 @@ require_once __DIR__ . '/src/OAuth/TokenEndpoint.php';
 require_once __DIR__ . '/src/OAuth/Metadata.php';
 require_once __DIR__ . '/src/OAuth/Routes.php';
 require_once __DIR__ . '/src/Mcp/Server.php';
+require_once __DIR__ . '/src/Mcp/BearerAuth.php';
 require_once __DIR__ . '/src/ToolsFile.php';
 require_once __DIR__ . '/src/Features.php';
 require_once __DIR__ . '/src/Abilities/SiteInfo.php';
@@ -59,6 +60,8 @@ require_once __DIR__ . '/src/Abilities/Media.php';
 require_once __DIR__ . '/src/Blocks/EmptyMarkdown.php';
 require_once __DIR__ . '/src/Blocks/MarkdownTooComplex.php';
 require_once __DIR__ . '/src/Blocks/Markdown.php';
+require_once __DIR__ . '/src/Admin/Connections.php';
+require_once __DIR__ . '/src/Admin/Health.php';
 require_once __DIR__ . '/src/Updates/load.php'; // aiwm-self-update
 
 \AIWithMe\Plugin::boot();

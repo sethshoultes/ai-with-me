@@ -40,8 +40,10 @@ final class Cimd {
 		$cache  = Plugin::PREFIX . 'cimd_' . md5( $url );
 		$cached = get_transient( $cache );
 		if ( is_array( $cached ) && isset( $cached['client'] ) && is_array( $cached['client'] ) ) {
-			// Stored again, so a row pruned while cached is back, and its created_at is fresh for the rest of the connect.
-			$saved = self::save( $cached['client'] );
+			// Stored again for a user who could connect, so a row pruned while cached is back and its created_at is
+			// fresh for the rest of the connect. Anyone who cannot connect writes nothing, so an anonymous request
+			// cannot keep a client row alive.
+			$saved = current_user_can( 'edit_posts' ) ? self::save( $cached['client'] ) : null;
 			if ( is_wp_error( $saved ) ) {
 				return $saved;
 			}

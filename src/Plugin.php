@@ -12,7 +12,11 @@ use AIWithMe\Abilities\Posts;
 use AIWithMe\Abilities\SiteInfo;
 use AIWithMe\Abilities\Terms;
 use AIWithMe\Abilities\Write;
+use AIWithMe\Admin\Connections;
+use AIWithMe\Admin\Health;
 use AIWithMe\Http\NoCache;
+use AIWithMe\Mcp\BearerAuth;
+use AIWithMe\Mcp\Server;
 use AIWithMe\OAuth\Clients;
 use AIWithMe\OAuth\Consent;
 use AIWithMe\OAuth\Metadata;
@@ -51,7 +55,14 @@ final class Plugin {
 		add_action( 'parse_request', array( Metadata::class, 'serve_root' ), 0 );
 		add_action( 'parse_request', array( Consent::class, 'serve' ), 1 );
 		add_action( 'rest_api_init', array( Routes::class, 'register' ) );
+		add_action( 'mcp_adapter_init', array( Server::class, 'create' ) );
+		add_filter( 'mcp_adapter_initialize_response', array( Server::class, 'initialize_response' ), 10, 3 );
+		add_filter( 'rest_post_dispatch', array( BearerAuth::class, 'challenge' ), 10, 3 );
+		add_filter( 'rest_exposed_cors_headers', array( BearerAuth::class, 'expose_headers' ), 10, 2 );
+		add_filter( 'rest_allowed_cors_headers', array( BearerAuth::class, 'allow_headers' ), 10, 2 );
 		NoCache::register();
+		Connections::register();
+		Health::register();
 		add_filter( 'debug_information', array( RateLimit::class, 'debug_information' ) );
 		add_action( 'deleted_user', array( Tokens::class, 'revoke_user' ) );
 		add_action( self::DAILY, array( self::class, 'daily' ) );
@@ -143,9 +154,10 @@ final class Plugin {
 		wp_clear_scheduled_hook( self::DAILY );
 	}
 
-	/** The daily cleanup: expired tokens, clients that never got a grant, ended rate-limit windows. */
+	/** The daily cleanup: expired tokens, long-revoked grants, clients left with no grant, ended rate-limit windows. */
 	public static function daily(): void {
 		Tokens::purge_expired();
+		Tokens::purge_revoked();
 		Clients::prune();
 		RateLimit::purge();
 	}

@@ -86,7 +86,8 @@ final class TokenEndpoint {
 		if ( 0 === $grant ) {
 			return new WP_Error( 'server_error', __( 'The connection could not be saved.', 'ai-with-me' ), array( 'status' => 500 ) );
 		}
-		return Tokens::issue_pair( $grant, null );
+		$spent = AuthCodes::spent( $p['code'], $grant );
+		return is_wp_error( $spent ) ? $spent : Tokens::issue_pair( $grant, null );
 	}
 
 	/**
@@ -122,6 +123,8 @@ final class TokenEndpoint {
 		if ( null !== $client['secret_hash'] && hash_equals( $client['secret_hash'], hash( 'sha256', $p['client_secret'] ?? '' ) ) ) {
 			return $client;
 		}
+		// The secret is always compared first, so the right one is never refused. The limit only slows a noisy caller
+		// sending wrong ones; it is not what stops guessing, since a 40-character random secret cannot be guessed.
 		list( $max, $window ) = RateLimit::LIMITS['secret_fail'];
 		if ( RateLimit::record( 'secret_fail', $client['client_id'] . '|' . RateLimit::bucket( RateLimit::client_ip() ), $window ) > $max ) {
 			return new WP_Error(

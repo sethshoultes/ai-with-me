@@ -241,6 +241,23 @@ class MarkdownTest extends TestCase {
 		Markdown::to_blocks( str_repeat( 'a', Markdown::MAX_BYTES + 1 ) );
 	}
 
+	/** The refusal messages, exactly: escaping them for Plugin Check must not change them. */
+	public function test_refusal_messages_are_exact(): void {
+		$cases = array(
+			'Markdown is longer than ' . Markdown::MAX_BYTES . ' bytes.'     => str_repeat( 'a', Markdown::MAX_BYTES + 1 ),
+			'Markdown is nested deeper than ' . Markdown::MAX_DEPTH . ' levels.' => str_repeat( '>', Markdown::MAX_DEPTH + 1 ) . ' deep',
+			'Markdown produced no blocks.'                                     => "\n\n",
+		);
+		foreach ( $cases as $message => $input ) {
+			try {
+				Markdown::to_blocks( $input );
+				$this->fail( 'Expected a refusal: ' . $message );
+			} catch ( MarkdownTooComplex | EmptyMarkdown $e ) {
+				$this->assertSame( $message, $e->getMessage() );
+			}
+		}
+	}
+
 	public function test_depth_resets_after_a_refusal(): void {
 		try {
 			Markdown::to_blocks( str_repeat( '>', 50 ) . ' x' );

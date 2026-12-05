@@ -11,7 +11,7 @@
 			"name": "ai-with-me/site-info",
 			"feature": "read",
 			"label": "Site info",
-			"description": "Returns the site name, description, address, time zone, language, its categories, its 100 most used tags and who you are signed in as. Call this first to learn the site.",
+			"description": "Returns the site name, description, address, time zone, language, its categories, its 100 most used tags, who you are signed in as, and this plugin's version, feature contract version and switched-on features. Call this first to learn the site.",
 			"input_schema": {
 				"type": "object",
 				"additionalProperties": false,
@@ -87,6 +87,24 @@
 							},
 							"display_name": {
 								"type": "string"
+							}
+						}
+					},
+					"plugin": {
+						"type": "object",
+						"additionalProperties": false,
+						"properties": {
+							"version": {
+								"type": "string"
+							},
+							"contract": {
+								"type": "integer"
+							},
+							"features": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							}
 						}
 					}
