@@ -33,7 +33,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.3.0';
+	public const VERSION = '0.3.1';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */
@@ -171,6 +171,7 @@ final class Plugin {
 		Tokens::purge_revoked();
 		Clients::prune();
 		RateLimit::purge();
+		Publish::purge();
 	}
 
 	/** Admin notice for a plugin that got activated on multisite some other way. */

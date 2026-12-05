@@ -196,6 +196,73 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertNull( self::publish_on( $b ) );
 	}
 
+	public function test_a_direct_option_change_clears_publish_on_like_the_screen(): void {
+		$a = $this->switched_on( $this->author );
+		// Another feature switched off, publishing still on: nothing is cleared.
+		update_option( Features::OPTION, array( Features::switch_key( 'images' ) => false ) );
+		$this->assertNotNull( self::publish_on( $a ), 'publishing still on' );
+		// As WP-CLI does it: the option written directly.
+		update_option( Features::OPTION, array( Features::switch_key( 'publish' ) => false ) );
+		$this->assertNull( self::publish_on( $a ) );
+
+		// A switch left set while publishing was off (0.3.0's WP-CLI path) does not revive when it comes back on.
+		global $wpdb;
+		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'publish_on' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $a ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		update_option( Features::OPTION, array( Features::switch_key( 'publish' ) => true ) );
+		$this->assertNull( self::publish_on( $a ), 'off to on clears' );
+
+		// Deleting the option resets publishing to its default, on, so it clears as an off would.
+		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'publish_on' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $a ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		delete_option( Features::OPTION );
+		$this->assertNull( self::publish_on( $a ), 'delete clears' );
+
+		// The first write of the option (add, not update) clears too.
+		update_option( Features::OPTION, array() );
+		$b = $this->switched_on( $this->other );
+		delete_option( Features::OPTION );
+		add_option( Features::OPTION, array( Features::switch_key( 'publish' ) => false ) );
+		$this->assertNull( self::publish_on( $b ) );
+	}
+
+	public function test_the_daily_purge_keeps_live_rows_and_removes_the_rest(): void {
+		global $wpdb;
+		$t    = $wpdb->prefix . 'aiwm_publishes';
+		$gone = self::factory()->user->create( array( 'role' => 'author' ) );
+		$ago  = static fn( int $days ) => gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS );
+		$row  = function ( string $name, int $user, string $created, ?string $at = null, ?string $undone = null ) use ( $wpdb, $t ): array {
+			$wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$t,
+				array(
+					'grant_id'    => 1,
+					'client_name' => $name,
+					'user_id'     => $user,
+					'post_id'     => 1,
+					'action'      => null === $at ? 'publish' : 'schedule',
+					'from_status' => 'draft',
+					'to_status'   => null === $at ? 'publish' : 'future',
+					'at'          => $at,
+					'created_at'  => $created,
+					'done_at'     => $created,
+					'undone_at'   => $undone,
+				)
+			);
+			return array( $name => (int) $wpdb->insert_id );
+		};
+		$rows = $row( 'fresh', $this->author, $ago( 2 ) )
+			+ $row( 'schedule-ahead', $this->author, $ago( 40 ), $ago( -5 ) )
+			+ $row( 'schedule-recent', $this->author, $ago( 40 ), $ago( 10 ) )
+			+ $row( 'old', $this->author, $ago( 31 ) )
+			+ $row( 'schedule-old', $this->author, $ago( 50 ), $ago( 31 ) )
+			+ $row( 'undone', $this->author, $ago( 1 ), null, $ago( 0 ) )
+			+ $row( 'deleted-user', $gone, $ago( 1 ) );
+		wp_delete_user( $gone );
+		\AIWithMe\Plugin::daily();
+		$left = $wpdb->get_col( $wpdb->prepare( 'SELECT client_name FROM %i ORDER BY id', $t ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		// A deleted user's recent row stays: the administrator keeps its record and undo until it ages out.
+		$this->assertSame( array( 'fresh', 'schedule-ahead', 'schedule-recent', 'deleted-user' ), $left );
+		$this->assertCount( 7, $rows );
+	}
+
 	public function test_switching_off_counts_posts_still_scheduled(): void {
 		$g  = $this->switched_on( $this->author );
 		$id = $this->draft( $this->author );

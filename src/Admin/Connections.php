@@ -31,6 +31,10 @@ final class Connections {
 		add_action( 'admin_post_aiwm_publish_on', array( self::class, 'handle_publish_on' ) );
 		add_action( 'admin_post_aiwm_publish_off', array( self::class, 'handle_publish_off' ) );
 		add_action( 'admin_post_aiwm_publish_undo', array( self::class, 'handle_undo' ) );
+		// On the option, not the form, so WP-CLI and any other writer clear the switches the same way.
+		add_action( 'add_option_' . Features::OPTION, array( Publish::class, 'clear_switches_if_off' ) );
+		add_action( 'update_option_' . Features::OPTION, array( Publish::class, 'clear_switches_if_off' ) );
+		add_action( 'delete_option_' . Features::OPTION, array( Publish::class, 'clear_switches' ) );
 	}
 
 	public static function add_page(): void {
@@ -159,10 +163,6 @@ final class Connections {
 			$switches[ Features::switch_key( $f['id'] ) ] = isset( $ticked[ $f['id'] ] );
 		}
 		update_option( Features::OPTION, $switches );
-		if ( ! Features::is_on( 'publish' ) ) {
-			global $wpdb;
-			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET publish_on = NULL', self::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		}
 		self::finish( true, 'features' );
 	}
 
