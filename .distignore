@@ -12,7 +12,6 @@ package.json
 package-lock.json
 tests
 docs
-.superpowers
 .claude
 bin/
 languages/
