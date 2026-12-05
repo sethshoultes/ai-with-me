@@ -112,7 +112,7 @@ final class Consent {
 
 		$client   = Clients::find( $client_id, true );
 		$redirect = $query['redirect_uri'] ?? null;
-		if ( null === $client || ! is_string( $redirect ) || ! in_array( $redirect, $client['redirect_uris'], true ) || ! Redirects::is_allowed( $redirect ) ) {
+		if ( null === $client || ! is_string( $redirect ) || ! Redirects::registered( $redirect, $client['redirect_uris'] ) || ! Redirects::is_allowed( $redirect ) ) {
 			return self::error_page( 400, 'invalid_request', __( 'This app is not known here, or asked to send you somewhere it did not register. Start connecting again from the app.', 'ai-with-me' ) );
 		}
 
@@ -216,7 +216,7 @@ final class Consent {
 		$client   = Clients::find( (string) $p['client_id'] );
 		$redirect = (string) $p['redirect_uri'];
 		$state    = isset( $p['state'] ) ? base64_decode( (string) $p['state'], true ) : null;
-		if ( false === $state || null === $client || ! in_array( $redirect, $client['redirect_uris'], true ) || ! Redirects::is_allowed( $redirect ) ) {
+		if ( false === $state || null === $client || ! Redirects::registered( $redirect, $client['redirect_uris'] ) || ! Redirects::is_allowed( $redirect ) ) {
 			return self::error_page( 400, 'invalid_request', $expired );
 		}
 

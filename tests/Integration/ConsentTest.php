@@ -455,6 +455,33 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertArrayNotHasKey( 'Location', $this->post( $post + array( 'decision' => 'allow' ), $cookies )->headers );
 	}
 
+	public function test_a_loopback_client_connects_on_any_port_through_both_checks(): void {
+		$this->client_id = Clients::register(
+			array(
+				'client_name'   => 'Native App',
+				'redirect_uris' => array( 'http://127.0.0.1/callback', 'http://localhost/callback' ),
+			)
+		)['client_id'];
+		$port            = 'http://localhost:62928/callback';
+
+		// Through the page check and the decision check; the code is bound to the address actually used, not the registered one.
+		$q = $this->redirected( $this->decide( 'allow', array( 'redirect_uri' => $port ) ), $port );
+		$this->assertWPError( AuthCodes::redeem( $q['code'], $this->client_id, 'http://localhost/callback', self::VERIFIER, null ) );
+		$q = $this->redirected( $this->decide( 'allow', array( 'redirect_uri' => $port ) ), $port );
+		$this->assertIsArray( AuthCodes::redeem( $q['code'], $this->client_id, $port, self::VERIFIER, null ) );
+
+		// A refusal or an error goes back to the address actually used too.
+		$this->assertSame( 'access_denied', $this->redirected( $this->decide( 'cancel', array( 'redirect_uri' => $port ) ), $port )['error'] );
+		$bad = $this->get( $this->query( array( 'redirect_uri' => $port, 'response_type' => 'token' ) ) );
+		$this->assertSame( 'unsupported_response_type', $this->redirected( $bad, $port )['error'] );
+
+		foreach ( array( 'http://localhost:62928/other', 'http://localhost.evil.com:62928/callback', 'http://127.0.0.1@example.com/callback' ) as $uri ) {
+			$r = $this->get( $this->query( array( 'redirect_uri' => $uri ) ) );
+			$this->assertSame( 400, $r->status, $uri );
+			$this->assertArrayNotHasKey( 'Location', $r->headers, $uri );
+		}
+	}
+
 	public function test_allow_redirects_with_code_state_and_iss(): void {
 		$q = $this->redirected( $this->decide( 'allow' ) );
 		$this->assertSame( array( 'code', 'state', 'iss' ), array_keys( $q ) );

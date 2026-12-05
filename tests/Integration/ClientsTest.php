@@ -112,6 +112,46 @@ class ClientsTest extends WP_UnitTestCase {
 		);
 	}
 
+	/** @dataProvider loopback_matches */
+	public function test_only_a_loopback_callback_may_differ_from_its_registration_and_only_in_its_port( string $registered, string $uri, bool $ok ): void {
+		$this->assertSame( $ok, Redirects::registered( $uri, array( $registered ) ), "$registered <- $uri" );
+	}
+
+	public static function loopback_matches(): array {
+		$v4 = 'http://127.0.0.1/callback';
+		$lh = 'http://localhost/callback';
+		return array(
+			'exact'                          => array( 'https://claude.ai/api/mcp/auth_callback', 'https://claude.ai/api/mcp/auth_callback', true ),
+			'v4, any port'                   => array( $v4, 'http://127.0.0.1:62928/callback', true ),
+			'localhost, any port'            => array( $lh, 'http://localhost:62928/callback', true ),
+			'v6, any port'                   => array( 'http://[::1]/callback', 'http://[::1]:62928/callback', true ),
+			'registered port, another port'  => array( 'http://127.0.0.1:5000/callback', 'http://127.0.0.1:62928/callback', true ),
+			'another path'                   => array( $v4, 'http://127.0.0.1:62928/callback/', false ),
+			'a path prefix'                  => array( $v4, 'http://127.0.0.1:62928/call', false ),
+			'localhost is not 127.0.0.1'     => array( $v4, 'http://localhost:62928/callback', false ),
+			'127.0.0.1 is not localhost'     => array( $lh, 'http://127.0.0.1:62928/callback', false ),
+			'https loopback stays exact'     => array( 'https://127.0.0.1/callback', 'https://127.0.0.1:62928/callback', false ),
+			'https registration, http asked' => array( 'https://localhost/callback', 'http://localhost:62928/callback', false ),
+			'non-loopback stays exact'       => array( 'https://app.example.com/cb', 'https://app.example.com:8443/cb', false ),
+			'non-loopback http stays exact'  => array( 'http://app.example.com/cb', 'http://app.example.com:8080/cb', false ),
+			'look-alike localhost'           => array( $lh, 'http://localhost.evil.com:62928/callback', false ),
+			'look-alike 127.0.0.1'           => array( $v4, 'http://127.0.0.1.nip.io:62928/callback', false ),
+			'look-alike 127.0.0.1 evil'      => array( $v4, 'http://127.0.0.1.evil.com/callback', false ),
+			'userinfo'                       => array( $v4, 'http://127.0.0.1@example.com/callback', false ),
+			'userinfo with a port'           => array( $v4, 'http://user@127.0.0.1:62928/callback', false ),
+			'a query'                        => array( $v4, 'http://127.0.0.1:62928/callback?x=1', false ),
+			'a fragment'                     => array( $v4, 'http://127.0.0.1:62928/callback#x', false ),
+			'port 0'                         => array( $v4, 'http://127.0.0.1:0/callback', false ),
+			'port above 65535'               => array( $v4, 'http://127.0.0.1:65536/callback', false ),
+			'a registration with a query'    => array( $v4 . '?x=1', 'http://127.0.0.1:62928/callback?x=1', false ),
+			'upper-case host'                => array( $lh, 'http://LOCALHOST:62928/callback', false ),
+			'upper-case scheme'              => array( $v4, 'HTTP://127.0.0.1:62928/callback', false ),
+			'a trailing newline'             => array( $v4, "http://127.0.0.1:62928/callback\n", false ),
+			'a leading-zero port'            => array( $v4, 'http://127.0.0.1:062928/callback', false ),
+			'a v6 port that is not a number' => array( 'http://[::1]/callback', 'http://[::1]:x/callback', false ),
+		);
+	}
+
 	/** @dataProvider redirects */
 	public function test_redirect_allowlist( string $uri, bool $ok ): void {
 		$this->assertSame( $ok, Redirects::is_allowed( $uri ), $uri );

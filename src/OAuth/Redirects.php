@@ -23,6 +23,30 @@ final class Redirects {
 
 	private const LOOPBACK = array( 'localhost', '127.0.0.1', '[::1]' );
 
+	/** An http loopback callback: its host literal, port and path, with no userinfo, query or fragment. */
+	private const LOOPBACK_URI = '~^http://(127\.0\.0\.1|\[::1\]|localhost)(?::([1-9][0-9]{0,4}))?(/[^?#]*)?$~D';
+
+	/**
+	 * Whether $uri is one of the $registered callbacks: exactly, or (RFC 8252 7.3) a loopback callback that differs from a
+	 * registered one only in its port, because a native app takes whatever port is free at the time.
+	 *
+	 * @param string[] $registered The client's registered callbacks.
+	 */
+	public static function registered( string $uri, array $registered ): bool {
+		if ( in_array( $uri, $registered, true ) ) {
+			return true;
+		}
+		if ( ! preg_match( self::LOOPBACK_URI, $uri, $m ) || (int) ( $m[2] ?? 0 ) > 65535 ) {
+			return false;
+		}
+		foreach ( $registered as $r ) {
+			if ( is_string( $r ) && preg_match( self::LOOPBACK_URI, $r, $n ) && $n[1] === $m[1] && ( $n[3] ?? '' ) === ( $m[3] ?? '' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	public static function is_allowed( string $uri ): bool {
 		// Refused before anything else, so neither a built-in rule nor the filter can see them. A browser drops tabs and
 		// newlines and turns `\` into `/`, so either could change the address after it was checked; wp_redirect strips quotes
