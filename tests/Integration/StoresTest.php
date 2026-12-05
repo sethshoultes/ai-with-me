@@ -18,7 +18,9 @@ class StoresTest extends WP_UnitTestCase {
 
 	public function set_up(): void {
 		parent::set_up();
-		$this->stores_before['providers'] = self::stores( 'providers' );
+		foreach ( array( 'providers', 'providers_open', 'providers_fired' ) as $prop ) {
+			$this->stores_before[ $prop ] = self::stores( $prop );
+		}
 		self::stores( 'providers', array( 'tables' => Aiwm_Memory_Store::class, 'post_type' => Aiwm_Other_Memory_Store::class ) );
 		Aiwm_Memory_Store::$rows = array();
 	}
@@ -173,6 +175,118 @@ class StoresTest extends WP_UnitTestCase {
 	public function test_a_scope_longer_than_the_providers_can_key_is_refused(): void {
 		$this->assertWPError( Stores::purge( str_repeat( 'a', Stores::MAX_SCOPE - 5 ) . '/a.php|notes' ) );
 		$this->assertIsInt( Stores::purge( str_repeat( 'a', Stores::MAX_SCOPE - 12 ) . '/a.php|notes' ) );
+	}
+
+	/** Runs the registration action afresh, inside plugins_loaded, with one callback on it. */
+	private function register_with( callable $callback ): void {
+		global $wp_current_filter;
+		$this->snapshot_registry();
+		self::activate_plugin( 'example-addon' );
+		self::stores( 'providers_fired', false );
+		add_action( Stores::PROVIDER_ACTION, $callback );
+		$wp_current_filter[] = 'plugins_loaded';
+		try {
+			Stores::register_providers();
+		} finally {
+			array_pop( $wp_current_filter );
+			remove_action( Stores::PROVIDER_ACTION, $callback );
+		}
+	}
+
+	/** Adds a provider from the example add-on's own file, whose slug is its folder. */
+	private static function add( string $name, string $provider = Aiwm_Other_Memory_Store::class ): bool {
+		return aiwm_test_example_addon_add_provider( $name, $provider );
+	}
+
+	public function test_a_provider_registers_under_its_own_plugins_slug(): void {
+		$added = null;
+		$this->register_with(
+			static function () use ( &$added ) {
+				$added = self::add( 'aiwm-test-example-addon/post_type' );
+			}
+		);
+		$this->assertTrue( $added );
+		$this->assertSame( 0, Stores::purge( 'a/a.php|notes', 'aiwm-test-example-addon/post_type' ) );
+		$this->assertSame( array(), $this->new_problems() );
+	}
+
+	public function test_another_plugins_or_cores_name_is_refused_with_a_notice(): void {
+		$results = array();
+		$this->register_with(
+			static function () use ( &$results ) {
+				$results['squat']  = self::add( 'ai-with-me-store-posts/post_type' );
+				$results['core']   = self::add( 'ai-with-me/post_type' );
+				$results['bare']   = self::add( 'post_type' );
+				$results['tables'] = self::add( 'tables' );
+				$results['direct'] = Stores::add_provider( 'aiwm-test-example-addon/direct', Aiwm_Other_Memory_Store::class );
+			}
+		);
+		$this->assertSame( array_fill_keys( array( 'squat', 'core', 'bare', 'tables', 'direct' ), false ), $results, 'direct: no plugin file made the call' );
+		$this->assertCount( 5, $this->new_problems() );
+		$this->assertStringContainsString( 'ai-with-me-store-posts/post_type', $this->new_problems()[0] );
+	}
+
+	public function test_a_taken_name_an_abstract_or_a_non_provider_class_is_refused(): void {
+		$results = array();
+		$this->register_with(
+			static function () use ( &$results ) {
+				$results['twice']    = self::add( 'aiwm-test-example-addon/x' ) && self::add( 'aiwm-test-example-addon/x', Aiwm_Memory_Store::class );
+				$results['abstract'] = self::add( 'aiwm-test-example-addon/abstract', Aiwm_Abstract_Memory_Store::class );
+				$results['not']      = self::add( 'aiwm-test-example-addon/not', stdClass::class );
+			}
+		);
+		$this->assertSame( array( 'twice' => false, 'abstract' => false, 'not' => false ), $results );
+		$this->assertCount( 3, $this->new_problems() );
+	}
+
+	public function test_registration_runs_only_once_and_only_on_plugins_loaded(): void {
+		global $wp_current_filter;
+		$calls = 0;
+		$count = static function () use ( &$calls ) {
+			++$calls;
+		};
+		add_action( Stores::PROVIDER_ACTION, $count );
+		self::stores( 'providers_fired', false );
+		Stores::register_providers();
+		$this->assertSame( 0, $calls, 'outside plugins_loaded' );
+		$wp_current_filter[] = 'plugins_loaded';
+		Stores::register_providers();
+		Stores::register_providers();
+		array_pop( $wp_current_filter );
+		remove_action( Stores::PROVIDER_ACTION, $count );
+		$this->assertSame( 1, $calls );
+		$this->snapshot_registry();
+		self::activate_plugin( 'example-addon' );
+		$this->assertFalse( self::add( 'aiwm-test-example-addon/late' ), 'after the action' );
+		$this->assertCount( 1, $this->new_problems() );
+	}
+
+	public function test_a_chosen_provider_that_is_gone_gives_an_error_not_data(): void {
+		$this->notes_with_store();
+		Stores::for( 'notes' )->put( self::record( 1 ) );
+		update_option( Stores::OPTION, array( \AIWithMe\Features::switch_key( 'notes' ) => 'acme-posts/post_type' ) );
+		$this->assertWPError( Stores::for( 'notes' )->query( array(), 10 ) );
+		$this->assertWPError( Stores::for( 'notes' )->count( array() ) );
+	}
+
+	public function test_deleting_a_user_logs_records_left_in_a_store_that_is_not_active(): void {
+		$this->notes_with_store();
+		update_option( Stores::OPTION, array( \AIWithMe\Features::switch_key( 'notes' ) => 'acme-posts/post_type' ) );
+		$logged = array();
+		set_error_handler( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler
+			static function ( $level, $message ) use ( &$logged ) {
+				$logged[] = $message;
+				return true;
+			},
+			E_USER_WARNING
+		);
+		try {
+			Stores::purge_owner( 42 );
+		} finally {
+			restore_error_handler();
+		}
+		$this->assertCount( 1, $logged );
+		$this->assertMatchesRegularExpression( '#user 42.*the acme-posts/post_type store: its plugin is not active, so they were left$#', $logged[0] );
 	}
 
 	public function test_with_no_provider_purge_is_an_error_not_zero(): void {

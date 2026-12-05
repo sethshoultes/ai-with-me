@@ -107,6 +107,8 @@ Those addresses are chosen by your AI app and not by us. The plugin needs no acc
 
 A plugin adds tools to AI With Me as a feature. It registers the feature on the `aiwm_register_features` action, which runs once, before the Abilities API sets up its categories. A feature has an id, the contract version it was written for, a label, one sentence that the sign-in page shows, the path to its tools file, and a handler and a permission check for each tool.
 
+The full guide, with a complete example plugin, is [Build a feature](https://github.com/sethshoultes/ai-with-me/blob/main/docs/build-a-feature.md).
+
 * AI With Me reads the tools file and registers the abilities itself, under the category `ai-with-me-<feature id>`, so a tool's definition cannot drift from its file. An ability registered any other way is never offered to an AI app.
 * A feature from another plugin starts switched off. Only features that ship with AI With Me start on.
 * A tool may be destructive if its tools file says so. AI With Me writes the sign-in wording for it from that mark, never from the add-on's own sentence.

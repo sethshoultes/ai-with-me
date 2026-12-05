@@ -1437,6 +1437,307 @@ class TokensTest extends WP_UnitTestCase {
 		$this->assertNotNull( Clients::find( $this->client_id ) );
 	}
 
+	/** A password change ends the user's AI connections, as it ends their sessions; other saves and users are untouched. */
+	public function test_a_password_change_revokes_that_users_connections(): void {
+		$other = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$live  = function ( int $user ): string {
+			$grant = Tokens::create_grant( $this->client_id, $user, array() );
+			$this->assertGreaterThan( 0, $grant );
+			return Tokens::issue_pair( $grant, null )['access_token'];
+		};
+		$theirs = $live( $other );
+
+		$token = $live( $this->editor );
+		wp_update_user(
+			array(
+				'ID'           => $this->editor,
+				'display_name' => 'Someone Else',
+			)
+		);
+		$this->assertNotNull( Tokens::validate_access( $token, false ), 'an unrelated profile save' );
+
+		// A reset fires wp_set_password and after_password_reset; the user's grants are revoked once.
+		global $wpdb;
+		$revokes = 0;
+		$count   = static function ( $q ) use ( &$revokes, $wpdb ) {
+			$revokes += str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at" ) && str_contains( $q, 'WHERE user_id' ) ? 1 : 0;
+			return $q;
+		};
+		add_filter( 'query', $count );
+		reset_password( get_userdata( $this->editor ), 'a new password 1' );
+		remove_filter( 'query', $count );
+		$this->assertNull( Tokens::validate_access( $token, false ), 'the lost-password reset' );
+		$this->assertSame( 1, $revokes, 'a reset revokes once' );
+
+		$token = $live( $this->editor );
+		wp_set_password( 'a new password 3', $this->editor );
+		$this->assertNull( Tokens::validate_access( $token, false ), 'a direct wp_set_password()' );
+
+		$token = $live( $this->editor );
+		wp_update_user(
+			array(
+				'ID'        => $this->editor,
+				'user_pass' => 'a new password 2',
+			)
+		);
+		$this->assertNull( Tokens::validate_access( $token, false ), 'a profile password change' );
+
+		$this->assertNotNull( Tokens::validate_access( $theirs, false ), 'another user\'s connection' );
+
+		// Creating a user sets a first password, which is not a change: nothing is recorded for them.
+		$this->assertSame( '', get_user_meta( self::factory()->user->create(), Tokens::REVOKED_META, true ), 'a new user' );
+		$this->assertSame( '', get_user_meta( $other, Tokens::REVOKED_META, true ), 'another user' );
+	}
+
+	/** A login that rehashes the stored password (as WordPress 6.8+ does for an old phpass hash) is not a change. */
+	/** Setting the password it already has is still a deliberate act: a reset or a direct set to the same one revokes. */
+	public function test_a_reset_or_set_to_the_same_password_revokes(): void {
+		$live = function (): string {
+			$grant = Tokens::create_grant( $this->client_id, $this->editor, array() );
+			return Tokens::issue_pair( $grant, null )['access_token'];
+		};
+		wp_set_password( 'the same password', $this->editor );
+
+		$token = $live();
+		reset_password( get_userdata( $this->editor ), 'the same password' );
+		$this->assertNull( Tokens::validate_access( $token, false ), 'a reset to the same password' );
+
+		$token = $live();
+		$this->assertFalse( wp_password_needs_rehash( get_userdata( $this->editor )->user_pass, $this->editor ), 'the hash is up to date' );
+		wp_set_password( 'the same password', $this->editor );
+		$this->assertNull( Tokens::validate_access( $token, false ), 'a direct set to the same password' );
+	}
+
+	public function test_a_login_rehash_does_not_revoke(): void {
+		global $wpdb;
+		require_once ABSPATH . WPINC . '/class-phpass.php';
+		$wpdb->update( $wpdb->users, array( 'user_pass' => ( new PasswordHash( 8, true ) )->HashPassword( 'the same password' ) ), array( 'ID' => $this->editor ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		clean_user_cache( $this->editor );
+		$old   = get_userdata( $this->editor )->user_pass;
+		$grant = Tokens::create_grant( $this->client_id, $this->editor, array() );
+		$token = Tokens::issue_pair( $grant, null )['access_token'];
+
+		$user = wp_authenticate( get_userdata( $this->editor )->user_login, 'the same password' );
+
+		$this->assertInstanceOf( WP_User::class, $user );
+		$this->assertNotSame( $old, get_userdata( $this->editor )->user_pass, 'the control: the login did rehash' );
+		$this->assertNotNull( Tokens::validate_access( $token, false ) );
+		$this->assertSame( '', get_user_meta( $this->editor, Tokens::REVOKED_META, true ) );
+	}
+
+	/** Runs $then once, just before the exchange inserts its grant. */
+	private function before_grant_insert( Closure $then ): Closure {
+		global $wpdb;
+		$fired = false;
+		$hook  = static function ( $q ) use ( &$fired, $then, $wpdb ) {
+			if ( ! $fired && str_starts_with( $q, "INSERT INTO `{$wpdb->prefix}aiwm_grants`" ) ) {
+				$fired = true;
+				$then();
+			}
+			return $q;
+		};
+		add_filter( 'query', $hook );
+		return $hook;
+	}
+
+	private function grant_count(): int {
+		global $wpdb;
+		return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ); // phpcs:ignore WordPress.DB
+	}
+
+	private function live_grant_count(): int {
+		global $wpdb;
+		return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants WHERE revoked_at IS NULL" ); // phpcs:ignore WordPress.DB
+	}
+
+	/** A code whose user was deleted, before the exchange or while it runs, never leaves a live grant. */
+	public function test_a_code_whose_user_was_deleted_makes_no_grant(): void {
+		require_once ABSPATH . 'wp-admin/includes/user.php';
+		$code    = $this->code();
+		$granted = $this->grant_count();
+		wp_delete_user( $this->editor );
+		$r = $this->token( $this->exchange_params_with_code( $code ) );
+		$this->assertSame( 'invalid_grant', $r['error'] ?? null, 'deleted before the exchange' );
+		$this->assertSame( $granted, $this->grant_count() );
+
+		// Deleted between the check and the grant: the grant is made, then revoked.
+		global $wpdb;
+		$this->editor = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$code         = $this->code();
+		$user         = $this->editor;
+		$live         = $this->live_grant_count();
+		$hook         = $this->before_grant_insert(
+			static function () use ( $wpdb, $user ) {
+				// Raw SQL and no cache clear: another request's write does not touch this request's object cache.
+				$wpdb->delete( $wpdb->users, array( 'ID' => $user ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			}
+		);
+		$r = $this->token( $this->exchange_params_with_code( $code ) );
+		remove_filter( 'query', $hook );
+		$this->assertSame( 'invalid_grant', $r['error'] ?? null, 'deleted during the exchange' );
+		$this->assertSame( $granted + 1, $this->grant_count(), 'the control: the grant was made' );
+		$this->assertSame( $live, $this->live_grant_count(), 'and revoked' );
+
+		// The control: an existing user's code is exchanged.
+		$this->editor = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$this->assertSame( 200, $this->token( $this->exchange_params_with_code( $this->code() ) )['_status'] );
+	}
+
+	/** A password change whose revoke or time write fails logs its own fixed line, never the deleted-user one, and still revokes what it can. */
+	public function test_a_failed_password_change_revoke_logs_a_password_change_line(): void {
+		global $wpdb;
+		$strip = static fn( array $lines ) => array_map( static fn( $l ) => preg_replace( '/^\[[^\]]*\] /', '', $l ), $lines );
+		$cases = array(
+			'the grants UPDATE'   => array( "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at", 'AI With Me: internal error: a user\'s connections could not all be revoked after a password change.' ),
+			'the time write'      => array( "INSERT INTO `{$wpdb->usermeta}`", 'AI With Me: internal error: the time of a password change could not be saved.' ),
+		);
+		foreach ( $cases as $what => list( $start, $line ) ) {
+			$user  = self::factory()->user->create( array( 'role' => 'editor' ) );
+			$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array() ), null );
+			$break = $this->break_query( static fn( $q ) => str_starts_with( $q, $start ) );
+			$lines = self::logged( static fn() => reset_password( get_userdata( $user ), 'a new password' ) );
+			$this->unbreak( $break );
+			$this->assertSame( array( $line ), $strip( $lines ), "$what fails: one fixed line" );
+			$this->assertNull( Tokens::validate_access( $pair['access_token'] ), "$what fails: the token is still revoked" );
+		}
+	}
+
+	/** A password change that lands between the code's check and its grant leaves no live grant. */
+	public function test_a_password_change_during_the_exchange_leaves_no_live_grant(): void {
+		$code    = $this->code();
+		$granted = $this->grant_count();
+		$user    = $this->editor;
+		global $wpdb;
+		// What another request's password change leaves: the revocation time in the database and nothing in this
+		// request's object cache, which redeem() already filled with this user's meta.
+		$hook = $this->before_grant_insert(
+			static function () use ( $wpdb, $user ) {
+				$wpdb->insert( $wpdb->usermeta, array( 'user_id' => $user, 'meta_key' => Tokens::REVOKED_META, 'meta_value' => sprintf( '%.6F', microtime( true ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			}
+		);
+		$r       = $this->token( $this->exchange_params_with_code( $code ) );
+		remove_filter( 'query', $hook );
+		$this->assertSame( 'invalid_grant', $r['error'] ?? null );
+		$this->assertSame( $granted + 1, $this->grant_count(), 'the control: the grant was made' );
+		$this->assertSame( 0, $this->live_grant_count(), 'and revoked' );
+
+		// The control: a code issued after the change is exchanged.
+		$this->assertSame( 200, $this->token( $this->exchange_params_with_code( $this->code() ) )['_status'] );
+	}
+
+	/** A code issued before a password change cannot make a grant after it; a later code can, and others' codes are untouched. */
+	public function test_a_code_issued_before_a_password_change_cannot_be_exchanged_after_it(): void {
+		global $wpdb;
+		$other   = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$before  = $this->code();
+		$theirs  = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $other, array() );
+		$grants  = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ); // phpcs:ignore WordPress.DB
+		$granted = $grants();
+
+		reset_password( get_userdata( $this->editor ), 'a new password' );
+
+		$r = $this->token( $this->exchange_params_with_code( $before ) );
+		$this->assertSame( 400, $r['_status'] );
+		$this->assertSame( 'invalid_grant', $r['error'] );
+		$this->assertSame( $granted, $grants(), 'no grant was created' );
+
+		$this->assertSame( 200, $this->exchange()['_status'], 'a code issued after the change' );
+		$this->assertSame( 200, $this->token( $this->exchange_params_with_code( $theirs ) )['_status'], 'another user\'s code' );
+	}
+
+	/** wp_update_user() fires wp_set_password before it writes the hash: a code issued in that gap makes no grant. */
+	public function test_a_code_issued_while_a_profile_password_change_runs_makes_no_grant(): void {
+		global $wpdb;
+		$old  = get_userdata( $this->editor )->user_pass;
+		$code = null;
+		$mint = function () use ( &$code, $old, $wpdb ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$this->assertSame( $old, $wpdb->get_var( $wpdb->prepare( 'SELECT user_pass FROM %i WHERE ID = %d', $wpdb->users, $this->editor ) ), 'the control: the new hash is not written yet' );
+			$code = $this->code();
+		};
+		add_action( 'wp_set_password', $mint, 20 );
+		$updated = wp_update_user(
+			array(
+				'ID'        => $this->editor,
+				'user_pass' => 'a new password',
+			)
+		);
+		remove_action( 'wp_set_password', $mint, 20 );
+		$this->assertSame( $this->editor, $updated );
+		$this->assertNotNull( $code, 'the control: a code was issued between the hooks' );
+
+		$live = $this->live_grant_count();
+		$r    = $this->token( $this->exchange_params_with_code( $code ) );
+		$this->assertSame( 'invalid_grant', $r['error'] ?? null );
+		$this->assertSame( $live, $this->live_grant_count(), 'no live grant' );
+	}
+
+	/** A wp_update_user() whose insert fails changes no password, so it revokes nothing. */
+	public function test_a_failed_profile_password_change_revokes_nothing(): void {
+		$old   = get_userdata( $this->editor )->user_pass;
+		$token = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array() ), null )['access_token'];
+		$fail  = static fn() => array();
+		add_filter( 'wp_pre_insert_user_data', $fail );
+		$updated = wp_update_user(
+			array(
+				'ID'        => $this->editor,
+				'user_pass' => 'a new password',
+			)
+		);
+		remove_filter( 'wp_pre_insert_user_data', $fail );
+		$this->assertWPError( $updated, 'the control: the update failed' );
+		$this->assertSame( $old, get_userdata( $this->editor )->user_pass, 'the control: the hash is unchanged' );
+		$this->assertNotNull( Tokens::validate_access( $token, false ) );
+		$this->assertSame( '', get_user_meta( $this->editor, Tokens::REVOKED_META, true ) );
+	}
+
+	/** A direct wp_set_password() whose stored-hash read fails still revokes: an unreadable hash is not "no change". */
+	public function test_a_set_password_whose_hash_read_fails_still_revokes(): void {
+		global $wpdb;
+		$token = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array() ), null )['access_token'];
+		$break = $this->break_query( static fn( $q ) => str_starts_with( $q, "SELECT user_pass FROM `{$wpdb->users}`" ) );
+		wp_set_password( 'a brand new password', $this->editor );
+		$this->unbreak( $break );
+		$this->assertNull( Tokens::validate_access( $token, false ) );
+	}
+
+	/** A grant with no live token left is revoked by the daily job; a live one and one created moments ago are not. */
+	public function test_daily_job_revokes_grants_with_no_live_token(): void {
+		global $wpdb;
+		$tokens = "{$wpdb->prefix}aiwm_tokens";
+		$grants = "{$wpdb->prefix}aiwm_grants";
+		$past   = static fn( int $s ) => gmdate( 'Y-m-d H:i:s', time() - $s );
+		$dead   = $this->exchange();
+		$live   = $this->exchange();
+		$used   = $this->exchange();
+		$fresh  = $this->exchange();
+		$id     = array_map( array( $this, 'grant_of' ), compact( 'dead', 'live', 'used', 'fresh' ) );
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery
+		foreach ( array( $dead, $live, $used ) as $pair ) {
+			$wpdb->update( $grants, array( 'created_at' => $past( 2 * HOUR_IN_SECONDS ) ), array( 'id' => $this->grant_of( $pair ) ) );
+		}
+		// Dead: the access token expired and the refresh token was revoked.
+		$wpdb->update( $tokens, array( 'expires_at' => $past( 1 ) ), array( 'token_hash' => hash( 'sha256', $dead['access_token'] ) ) );
+		$wpdb->update( $tokens, array( 'revoked' => 1 ), array( 'token_hash' => hash( 'sha256', $dead['refresh_token'] ) ) );
+		// Live: only an unexpired refresh token is left.
+		$wpdb->update( $tokens, array( 'expires_at' => $past( 1 ) ), array( 'token_hash' => hash( 'sha256', $live['access_token'] ) ) );
+		// Used long ago, with nothing issued from it: a spent refresh token keeps nothing alive.
+		$wpdb->update( $tokens, array( 'revoked' => 1 ), array( 'token_hash' => hash( 'sha256', $used['access_token'] ) ) );
+		$this->used_ago( $used['refresh_token'], HOUR_IN_SECONDS );
+		// Fresh: no live token either, but created inside the margin, so its first pair may still be on its way.
+		$wpdb->update( $tokens, array( 'revoked' => 1 ), array( 'grant_id' => $id['fresh'] ) );
+		$wpdb->update( $grants, array( 'created_at' => $past( HOUR_IN_SECONDS / 2 ) ), array( 'id' => $id['fresh'] ) );
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
+
+		do_action( 'aiwm_daily' );
+
+		$this->assertNotNull( $this->revoked_at( $id['dead'] ) );
+		$this->assertNotNull( $this->revoked_at( $id['used'] ) );
+		$this->assertNull( $this->revoked_at( $id['live'] ) );
+		$this->assertNull( $this->revoked_at( $id['fresh'] ) );
+		$this->assertArrayHasKey( 'access_token', $this->refresh( $live['refresh_token'] ) );
+	}
+
 	public function test_daily_cron_is_scheduled_on_activation_runs_the_purges_and_is_cleared_on_deactivation(): void {
 		Plugin::activate( false );
 		$this->assertNotFalse( wp_next_scheduled( 'aiwm_daily' ) );

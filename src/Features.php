@@ -112,7 +112,6 @@ final class Features {
 	/**
 	 * Checks and stores a feature. Core-ness is this argument, set only by fire(), never state another caller can share.
 	 *
-	 * @param array<string,mixed> $feature The feature.
 	 * @param bool                $core    Whether it is one of core's default features.
 	 * @param array<string,string> $provider The providing plugin: basename, slug and name.
 	 */
@@ -189,9 +188,6 @@ final class Features {
 
 	/**
 	 * The first thing wrong with a feature's fields, or null.
-	 *
-	 * @param array<string,mixed> $feature The feature.
-	 * @param mixed               $contract Its contract version.
 	 */
 	private static function invalid( array $feature, string $id, mixed $contract ): ?string {
 		if ( ! is_int( $contract ) || $contract < 1 ) {
@@ -230,27 +226,24 @@ final class Features {
 		return null;
 	}
 
-	private static function refuse( string $message ): bool {
+	/** Records a refusal for the admin notice; also Stores' provider refusals. Always false. */
+	public static function refuse( string $message ): bool {
 		self::$problems[] = $message;
 		return false;
 	}
 
 	/** @return array{basename: string, slug: string, name: string} Core as a provider. */
 	private static function core_provider(): array {
-		return array(
-			'basename' => plugin_basename( Plugin::FILE ),
-			'slug'     => dirname( plugin_basename( Plugin::FILE ) ),
-			'name'     => self::CORE_NAME,
-		);
+		return self::provider( plugin_basename( Plugin::FILE ), dirname( plugin_basename( Plugin::FILE ) ), self::CORE_NAME );
 	}
 
 	/**
-	 * The active plugin whose file called register(): the first stack frame with a file outside core's own directory,
-	 * mapped to an active plugin or a must-use plugin. Null for anything else.
+	 * The active plugin whose file called register() or Stores::add_provider(): the first stack frame with a file
+	 * outside core's own directory, mapped to an active plugin or a must-use plugin. Null for anything else.
 	 *
 	 * @return array{basename: string, slug: string, name: string}|null
 	 */
-	private static function caller_plugin(): ?array {
+	public static function caller_plugin(): ?array {
 		$core = trailingslashit( wp_normalize_path( dirname( Plugin::FILE ) ) );
 		foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) as $frame ) { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace
 			$file = isset( $frame['file'] ) ? wp_normalize_path( $frame['file'] ) : null;

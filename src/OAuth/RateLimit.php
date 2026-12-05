@@ -44,12 +44,7 @@ final class RateLimit {
 		return is_string( $filtered ) && filter_var( $filtered, FILTER_VALIDATE_IP ) ? $filtered : $ip;
 	}
 
-	/**
-	 * Site Health info: which address the rate limits see.
-	 *
-	 * @param array<string,mixed> $info Debug sections.
-	 * @return array<string,mixed>
-	 */
+	/** Site Health info: which address the rate limits see. */
 	public static function debug_information( array $info ): array {
 		$filtered           = has_filter( 'aiwm_client_ip' );
 		$info['ai-with-me'] = array(
@@ -79,21 +74,18 @@ final class RateLimit {
 		return (string) inet_ntop( substr( $packed, 0, 8 ) . str_repeat( "\0", 8 ) ) . '/64';
 	}
 
-	/** Whether the current window already holds $max events. Read only. */
-	public static function exceeded( string $name, string $key, int $max ): bool {
-		return self::count( $name, $key, self::LIMITS[ $name ][1] ?? 0 ) >= $max;
-	}
-
 	/**
 	 * Counts one event in one statement, so parallel requests never lose a count, and returns the new count. A caller
-	 * that must hold a hard cap compares this return value rather than calling exceeded() first.
+	 * holding a cap compares this return value. Every caller is an abuse control, so a count that cannot be taken (a
+	 * failed write, or no row after it) is PHP_INT_MAX: over any limit.
 	 */
 	public static function record( string $name, string $key, int $window ): int {
 		global $wpdb;
 		$option = self::option( $name, $key, $window );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$wpdb->query( $wpdb->prepare( "INSERT INTO %i (option_name, option_value, autoload) VALUES (%s, '1', 'off') ON DUPLICATE KEY UPDATE option_value = option_value + 1", $wpdb->options, $option ) );
-		return self::read( $option );
+		$wrote = $wpdb->query( $wpdb->prepare( "INSERT INTO %i (option_name, option_value, autoload) VALUES (%s, '1', 'off') ON DUPLICATE KEY UPDATE option_value = option_value + 1", $wpdb->options, $option ) );
+		$count = false === $wrote ? null : self::read( $option );
+		return $count ?? PHP_INT_MAX;
 	}
 
 	/** Deletes counter rows whose window has ended. Returns how many. */
@@ -104,15 +96,12 @@ final class RateLimit {
 		return (int) $n;
 	}
 
-	private static function count( string $name, string $key, int $window ): int {
-		return $window > 0 ? self::read( self::option( $name, $key, $window ) ) : 0;
-	}
-
-	/** Read straight from the table: the options cache would hide other workers' increments. */
-	private static function read( string $option ): int {
+	/** Read straight from the table: the options cache would hide other workers' increments. Null for no row or a failed read. */
+	private static function read( string $option ): ?int {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $option ) );
+		$value = $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $option ) );
+		return null === $value ? null : (int) $value;
 	}
 
 	/** The row for the window holding now; windows are aligned to multiples of their length. */

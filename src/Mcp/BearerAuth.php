@@ -21,8 +21,6 @@ final class BearerAuth {
 	/**
 	 * The grant whose tools this request's server was built with: its id, 0 for none, null before the server is built.
 	 * Sign-in must be for the same grant, so a tool list is never served to another grant.
-	 *
-	 * @var int|null
 	 */
 	private static ?int $listed_grant = null;
 

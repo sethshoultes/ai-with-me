@@ -113,11 +113,7 @@ final class Cimd {
 			&& false === stripos( $url, '%2e' );
 	}
 
-	/**
-	 * Validates a fetched document.
-	 *
-	 * @return array<string,mixed>|WP_Error
-	 */
+	/** Validates a fetched document. */
 	private static function client( string $url, string $body ): array|WP_Error {
 		$doc = json_decode( $body, true );
 		if ( ! is_array( $doc ) || array_is_list( $doc ) ) {

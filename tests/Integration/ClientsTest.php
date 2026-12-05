@@ -267,6 +267,35 @@ class ClientsTest extends WP_UnitTestCase {
 		$this->assertSame( '198.51.100.4', RateLimit::bucket( '::ffff:198.51.100.4' ) );
 	}
 
+	/**
+	 * A database fault while counting refuses: registrations and metadata fetches are abuse controls, so a count that
+	 * cannot be taken is treated as over the limit. Each statement is broken on its own.
+	 */
+	public function test_a_rate_limit_count_that_cannot_be_taken_refuses(): void {
+		global $wpdb;
+		$this->serve( self::CIMD_URL, $this->doc() );
+		foreach ( array( 'INSERT INTO', 'SELECT option_value' ) as $statement ) {
+			$break = static fn( $q ) => str_starts_with( $q, $statement ) && str_contains( $q, RateLimit::OPTION_PREFIX ) ? 'SELECT * FROM aiwm_no_such_table_x' : $q;
+			add_filter( 'query', $break );
+			$wpdb->suppress_errors( true );
+			$registered = $this->register();
+			$fetched    = Cimd::resolve( self::CIMD_URL );
+			$wpdb->suppress_errors( false );
+			remove_filter( 'query', $break );
+
+			$this->assertWPError( $registered, $statement );
+			$this->assertSame( 'too_many_requests', $registered->get_error_code(), $statement );
+			$this->assertWPError( $fetched, $statement );
+			$this->assertSame( 'too_many_requests', $fetched->get_error_code(), $statement );
+			$this->assertSame( 0, $this->http_calls, $statement );
+		}
+
+		// The control: with the counter working, both go through.
+		$this->assertNotWPError( $this->register() );
+		$this->assertSame( 'cimd', Cimd::resolve( self::CIMD_URL )['source'] );
+		$this->assertSame( 1, $this->http_calls );
+	}
+
 	public function test_client_ip_comes_from_remote_addr_and_a_validated_filter(): void {
 		$_SERVER['REMOTE_ADDR'] = 'not an ip';
 		$this->assertSame( '0.0.0.0', RateLimit::client_ip() );
@@ -418,9 +447,8 @@ class ClientsTest extends WP_UnitTestCase {
 		// Another worker moves the count on underneath us: the next increment builds on the table, not on a value read earlier.
 		$row = $wpdb->get_var( $wpdb->prepare( 'SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, 'aiwm\\_rl\\_register\\_%' ) ); // phpcs:ignore WordPress.DB
 		$wpdb->update( $wpdb->options, array( 'option_value' => '59' ), array( 'option_name' => $row ) ); // phpcs:ignore WordPress.DB
-		$this->assertTrue( RateLimit::exceeded( 'register', 'k', 59 ) );
 		$this->assertSame( 60, RateLimit::record( 'register', 'k', 3600 ) );
-		$this->assertFalse( RateLimit::exceeded( 'register', 'other', 1 ) );
+		$this->assertSame( 1, RateLimit::record( 'register', 'other', 3600 ), 'another key has its own count' );
 
 		// purge drops ended windows only.
 		$wpdb->insert(

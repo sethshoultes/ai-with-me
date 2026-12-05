@@ -106,6 +106,8 @@ class Aiwm_Memory_Store implements Provider {
 
 class Aiwm_Other_Memory_Store extends Aiwm_Memory_Store {}
 
+abstract class Aiwm_Abstract_Memory_Store extends Aiwm_Memory_Store {}
+
 class Aiwm_Failing_Store implements Provider {
 
 	public function __construct( string $scope, array $fields, bool $read_only ) {}

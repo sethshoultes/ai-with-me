@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Makes the two release zips from an export: bin/build-zips.sh <export> <out>
 #
-# <export> is a `git archive` of a release commit (the export step leaves out docs/, CI and the lockfile). <out> must not
+# <export> is a `git archive` of a release commit (the export step leaves out docs/ except docs/build-a-feature.md, and CI and the lockfile; the zips drop docs/ through .distignore). <out> must not
 # exist yet. It writes:
 #   ai-with-me-<version>.zip        the self-update build: the export minus .distignore, as an ai-with-me/ folder
 #   ai-with-me-<version>-wporg.zip  the wordpress.org build: the same, through bin/build-wporg.sh (no updater)

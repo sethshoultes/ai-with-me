@@ -126,7 +126,8 @@ final class Write {
 				continue;
 			}
 			if ( ! is_scalar( $input[ $key ] ) ) {
-				return new WP_Error( 'invalid_input', "'{$key}' must be text.", array( 'status' => 400 ) );
+				/* translators: %s: an input field name. */
+				return new WP_Error( 'invalid_input', sprintf( __( '\'%s\' must be text.', 'ai-with-me' ), $key ), array( 'status' => 400 ) );
 			}
 			$text = (string) $input[ $key ];
 			if ( 'title' === $key ) {

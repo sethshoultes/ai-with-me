@@ -25,6 +25,15 @@ final class Tokens {
 	/** How long a revoked grant is kept, for the connections screen, before the daily job deletes it. */
 	public const REVOKED_KEEP = 30 * DAY_IN_SECONDS;
 
+	/** User meta: when the user's connections were last revoked for a password change, as unix time with microseconds. */
+	public const REVOKED_META = Plugin::PREFIX . 'revoked_at';
+
+	/** How old a grant must be before having no live token makes it dead: its first pair may still be on its way. */
+	private const DEAD_AFTER = HOUR_IN_SECONDS;
+
+	/** @var array<string,true> Password changes already handled in this request, by user id and replaced hash. */
+	private static array $password_changes = array();
+
 	/** Seconds between last_used stamps on a grant, so a busy token does not write on every request. */
 	private const STAMP_EVERY = MINUTE_IN_SECONDS;
 
@@ -131,8 +140,6 @@ final class Tokens {
 	/**
 	 * Redeems a refresh token for a new pair. The token is claimed with one atomic UPDATE; a token used again inside
 	 * REFRESH_GRACE may be a retry of a response that was lost, anything else is reuse and revokes the grant.
-	 *
-	 * @return array<string,mixed>|WP_Error
 	 */
 	public static function refresh( string $refresh, string $client_id ): array|WP_Error {
 		global $wpdb;
@@ -209,8 +216,6 @@ final class Tokens {
 	/**
 	 * Revokes the row's old access tokens and issues the pair for it. When either fails the claim is released, so the
 	 * client's retry of the same token is a fresh claim rather than reuse.
-	 *
-	 * @return array<string,mixed>|WP_Error
 	 */
 	private static function issue_or_release( int $grant_id, int $row_id ): array|WP_Error {
 		// The old access tokens are revoked before the insert, so the new pair's own access token is never caught.
@@ -269,17 +274,102 @@ final class Tokens {
 	 * grants. A failed statement is an internal fault: logged as one fixed line and returned, never thrown, since the
 	 * user is deleted either way.
 	 */
-	public static function revoke_user( int $user_id ): int|WP_Error {
+	public static function revoke_user( int $user_id, bool $password_change = false ): int|WP_Error {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$tokens = $wpdb->query( $wpdb->prepare( 'UPDATE %i t JOIN %i g ON g.id = t.grant_id SET t.revoked = 1 WHERE g.user_id = %d AND t.revoked = 0', self::tokens(), self::grants(), $user_id ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$n = $wpdb->query( $wpdb->prepare( 'UPDATE %i SET revoked_at = %s WHERE user_id = %d AND revoked_at IS NULL', self::grants(), self::now(), $user_id ) );
 		if ( false === $tokens || false === $n ) {
-			error_log( 'AI With Me: internal error: a deleted user\'s connections could not all be revoked.' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			// Two fixed lines, so the log names the event and carries no user data.
+			error_log( $password_change ? 'AI With Me: internal error: a user\'s connections could not all be revoked after a password change.' : 'AI With Me: internal error: a deleted user\'s connections could not all be revoked.' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			return self::revoke_failed();
 		}
 		return (int) $n;
+	}
+
+	/**
+	 * On wp_set_password. Only wp_set_password() itself writes the new hash before firing it, so only there does the
+	 * stored hash differ from $old_user_data's. wp_update_user() fires it before its write, which may still fail, so
+	 * profile_update revokes for that path; wp_insert_user() fires it for a new user with the user as just created,
+	 * which is no change. A login rehash (the old hash needed one and verifies the password) is skipped too. The same
+	 * password set deliberately on an up-to-date hash still revokes.
+	 *
+	 * @param string        $password      The plaintext password set.
+	 * @param int           $user_id       The user.
+	 * @param \WP_User|false $old_user_data The user before it was set.
+	 */
+	public static function revoke_on_set_password( #[\SensitiveParameter] $password, $user_id, $old_user_data = false ): void {
+		global $wpdb;
+		$user_id = (int) $user_id;
+		if ( ! $old_user_data instanceof \WP_User ) {
+			return;
+		}
+		$old = (string) $old_user_data->user_pass;
+		// Read from the database: the object cache can still hold the old row.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$stored = $wpdb->get_var( $wpdb->prepare( 'SELECT user_pass FROM %i WHERE ID = %d', $wpdb->users, $user_id ) );
+		// A null read (failed query or missing user) is not "unchanged": fall through and revoke.
+		if ( is_string( $stored ) && hash_equals( $old, $stored ) ) {
+			return;
+		}
+		if ( wp_check_password( (string) $password, $old, $user_id ) && wp_password_needs_rehash( $old, $user_id ) ) {
+			return;
+		}
+		self::revoke_for_password_change( $user_id, $old );
+	}
+
+	/**
+	 * On after_password_reset, which fires only for a real reset: always revokes, even to the same password, and also
+	 * covers a wp_set_password() a plugin has replaced without the action.
+	 *
+	 * @param \WP_User $user The user, as loaded before the reset.
+	 */
+	public static function revoke_on_password_reset( \WP_User $user ): void {
+		self::revoke_for_password_change( $user->ID, (string) $user->user_pass );
+	}
+
+	/**
+	 * On profile_update, after wp_insert_user() has written the user (via wp_update_user() or directly): revokes when
+	 * the stored hash changed, and always records a fresh time, so a code issued before the write cannot make a grant.
+	 *
+	 * @param int      $user_id       The user.
+	 * @param \WP_User $old_user_data The user before the update.
+	 */
+	public static function revoke_on_profile_password_change( $user_id, $old_user_data ): void {
+		$now = get_userdata( (int) $user_id );
+		if ( $now && $old_user_data instanceof \WP_User && ! hash_equals( (string) $old_user_data->user_pass, (string) $now->user_pass ) ) {
+			self::stamp_and_revoke( (int) $user_id );
+		}
+	}
+
+	/** Revokes once per change: a reset fires both wp_set_password and after_password_reset for the same old hash. */
+	private static function revoke_for_password_change( int $user_id, string $old_hash ): void {
+		$key = $user_id . '|' . $old_hash;
+		if ( isset( self::$password_changes[ $key ] ) ) {
+			return;
+		}
+		self::$password_changes[ $key ] = true;
+		self::stamp_and_revoke( $user_id );
+	}
+
+	/**
+	 * Ends the user's connections as WordPress ends their sessions. The time is recorded first, so a code issued before
+	 * it cannot make a new grant afterwards (revoked_since()). A fault is logged and never blocks the change.
+	 */
+	private static function stamp_and_revoke( int $user_id ): void {
+		// The value always differs (microseconds), so false here is a failed write, not an unchanged value. Without the
+		// time a code issued before the change stays redeemable for its TTL, so say so; the revoke still runs.
+		if ( false === update_user_meta( $user_id, self::REVOKED_META, sprintf( '%.6F', microtime( true ) ) ) ) {
+			error_log( 'AI With Me: internal error: the time of a password change could not be saved.' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		}
+		self::revoke_user( $user_id, true );
+	}
+
+	/** Whether the user's connections were revoked at or after $issued_at (unix time), so what was issued then is void. */
+	public static function revoked_since( int $user_id, float $issued_at ): bool {
+		$revoked = get_user_meta( $user_id, self::REVOKED_META, true );
+		return is_numeric( $revoked ) && (float) $revoked >= $issued_at;
 	}
 
 	/** Deletes tokens past their expiry. Returns how many. */
@@ -287,6 +377,32 @@ final class Tokens {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return (int) $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE expires_at <= %s', self::tokens(), self::now() ) );
+	}
+
+	/**
+	 * Revokes grants older than DEAD_AFTER that hold no live token: an unexpired, unrevoked access token, or a refresh
+	 * token that is unused or was used inside REFRESH_GRACE (a rotation in flight). purge_revoked() deletes them later.
+	 * Returns how many were revoked; one that fails stays live and is tried again on the next run.
+	 */
+	public static function revoke_dead(): int {
+		global $wpdb;
+		$time = time();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT g.id FROM %i g WHERE g.revoked_at IS NULL AND g.created_at < %s AND NOT EXISTS (SELECT 1 FROM %i t WHERE t.grant_id = g.id AND t.revoked = 0 AND t.expires_at > %s AND (t.kind = 'access' OR t.used_at IS NULL OR t.used_at >= %s))",
+				self::grants(),
+				gmdate( 'Y-m-d H:i:s', $time - self::DEAD_AFTER ),
+				self::tokens(),
+				gmdate( 'Y-m-d H:i:s', $time ),
+				gmdate( 'Y-m-d H:i:s', $time - self::REFRESH_GRACE )
+			)
+		);
+		$n   = 0;
+		foreach ( $ids as $id ) {
+			$n += self::revoke_grant( (int) $id ) ? 1 : 0;
+		}
+		return $n;
 	}
 
 	/** Deletes grants revoked more than REVOKED_KEEP ago, with their tokens. Returns how many grants. */

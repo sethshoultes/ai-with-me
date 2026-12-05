@@ -45,7 +45,8 @@ final class Terms {
 			}
 			$clean = self::names( $input[ $key ] );
 			if ( null === $clean || count( $clean ) > self::MAX_NAMES ) {
-				return new WP_Error( 'invalid_input', "'{$key}' must be a list of at most " . self::MAX_NAMES . ' names.', array( 'status' => 400 ) );
+				/* translators: 1: an input field name, 2: the most names allowed. */
+				return new WP_Error( 'invalid_input', sprintf( __( '\'%1$s\' must be a list of at most %2$d names.', 'ai-with-me' ), $key, self::MAX_NAMES ), array( 'status' => 400 ) );
 			}
 			$names[ $taxonomy ] = $clean;
 		}

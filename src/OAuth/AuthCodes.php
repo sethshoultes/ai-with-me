@@ -42,6 +42,7 @@ final class AuthCodes {
 				'resource'     => $resource_url,
 				'user_id'      => $user_id,
 				'abilities'    => $abilities,
+				'issued_at'    => microtime( true ),
 			),
 			self::TTL
 		);
@@ -52,10 +53,11 @@ final class AuthCodes {
 	 * Redeems a code. The code becomes its tombstone before anything is checked, so a failed attempt uses it up too; a
 	 * database fault is a server_error. A null $resource_url (none in the token request) means
 	 * Metadata::resource_url(), as at authorize; either way it must name the resource the code was issued for, with or
-	 * without a trailing slash. Every mismatch is invalid_grant: the code was not issued for this request. A code
-	 * redeemed again revokes the grant it produced (RFC 6749 4.1.2), and a revoke that fails is a server_error.
+	 * without a trailing slash. Every mismatch is invalid_grant: the code was not issued for this request. So is a code
+	 * issued at or before its user's last password change (Tokens::revoked_since()), or whose user no longer exists. A
+	 * code redeemed again revokes the grant it produced (RFC 6749 4.1.2), and a revoke that fails is a server_error.
 	 *
-	 * @return array{user_id: int, scope: string, abilities: array<int,array>}|WP_Error
+	 * @return array{user_id: int, scope: string, abilities: array<int,array>, issued_at: float}|WP_Error
 	 */
 	public static function redeem( string $code, string $client_id, string $redirect_uri, string $verifier, ?string $resource_url ): array|WP_Error {
 		// The code becomes its tombstone in one step, so a replay at any moment after this finds one.
@@ -76,6 +78,8 @@ final class AuthCodes {
 			|| 1 !== preg_match( '/^[A-Za-z0-9._~-]{43,128}$/D', $verifier )
 			|| ! hash_equals( (string) ( $c['challenge'] ?? '' ), self::s256( $verifier ) )
 			|| ! hash_equals( untrailingslashit( (string) ( $c['resource'] ?? '' ) ), untrailingslashit( $resource_url ?? Metadata::resource_url() ) )
+			|| ! get_userdata( (int) ( $c['user_id'] ?? 0 ) )
+			|| Tokens::revoked_since( (int) ( $c['user_id'] ?? 0 ), (float) ( $c['issued_at'] ?? 0 ) )
 		) {
 			return self::invalid();
 		}
@@ -83,6 +87,7 @@ final class AuthCodes {
 			'user_id'   => (int) $c['user_id'],
 			'scope'     => (string) $c['scope'],
 			'abilities' => is_array( $c['abilities'] ?? null ) ? $c['abilities'] : array(),
+			'issued_at' => (float) ( $c['issued_at'] ?? 0 ),
 		);
 	}
 
@@ -125,7 +130,8 @@ final class AuthCodes {
 		return true;
 	}
 
-	private static function invalid(): WP_Error {
+	/** What every refused code answers. */
+	public static function invalid(): WP_Error {
 		return new WP_Error( 'invalid_grant', __( 'The authorization code is invalid, expired or already used.', 'ai-with-me' ), array( 'status' => 400 ) );
 	}
 

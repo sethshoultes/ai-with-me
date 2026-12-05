@@ -51,8 +51,6 @@ final class Checker {
 
 	/**
 	 * @param array<string,string> $public_keys       Key id to public key, 64 lowercase hex.
-	 * @param string               $manifest_url      Where the manifest is fetched from.
-	 * @param string               $installed_version The running version.
 	 */
 	public function __construct(
 		private array $public_keys,
@@ -70,8 +68,6 @@ final class Checker {
 	/**
 	 * The verified payload when it is newer than the installed version and not below the highest version
 	 * ever verified here, else null. A good answer is cached for 12 hours, a failure for one.
-	 *
-	 * @return array<string,mixed>|null
 	 */
 	public function latest(): ?array {
 		$cached = get_transient( self::CACHE );
@@ -105,7 +101,6 @@ final class Checker {
 	 * the verified update or records none. Only an entry written here can name our file.
 	 *
 	 * @param mixed $transient The update_plugins value.
-	 * @return mixed
 	 */
 	public function inject( mixed $transient ): mixed {
 		if ( ! is_object( $transient ) ) {
@@ -147,9 +142,6 @@ final class Checker {
 	 * wordpress.org. Anything else is left as it came.
 	 *
 	 * @param mixed  $res    The answer so far.
-	 * @param string $action The plugins_api action.
-	 * @param mixed  $args   Its arguments.
-	 * @return mixed
 	 */
 	public function info( mixed $res, string $action, mixed $args ): mixed {
 		if ( 'plugin_information' !== $action || ! is_object( $args ) || Manifest::SLUG !== ( $args->slug ?? null ) ) {
@@ -194,9 +186,7 @@ final class Checker {
 	 *
 	 * @param mixed  $reply      The download so far.
 	 * @param mixed  $package    The package URL; another plugin's may be null.
-	 * @param mixed  $upgrader   The upgrader.
 	 * @param mixed  $hook_extra Extra arguments; 'plugin' names the plugin being upgraded.
-	 * @return mixed
 	 */
 	public function verify_download( mixed $reply, mixed $package, mixed $upgrader, mixed $hook_extra = array() ): mixed {
 		if ( ! is_string( $package ) ) {

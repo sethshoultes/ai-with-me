@@ -59,12 +59,14 @@ final class Connections {
 			$key           = $g->user_id . '|' . $g->client_name;
 			$count[ $key ] = ( $count[ $key ] ?? 0 ) + 1;
 		}
-		$rows = array();
-		$seen = array();
+		$rows   = array();
+		$seen   = array();
+		$listed = array_column( Features::approvals( Features::listed() ), 'name' );
 		foreach ( $grants as $g ) {
 			$key          = $g->user_id . '|' . $g->client_name;
 			$user         = get_userdata( (int) $g->user_id );
 			$approved     = json_decode( (string) $g->abilities, true );
+			$served       = is_array( $approved ) ? Features::served_names( $approved ) : array();
 			$rows[]       = array(
 				'grant_id'  => (int) $g->id,
 				'user_id'   => (int) $g->user_id,
@@ -72,7 +74,9 @@ final class Connections {
 				'user'      => $user ? (string) $user->display_name : '',
 				'connected' => (string) $g->created_at,
 				'last_used' => null === $g->last_used ? null : (string) $g->last_used,
-				'abilities' => is_array( $approved ) ? Features::served_names( $approved ) : array(),
+				'abilities' => $served,
+				// Listed now but not served: a new tool, a moved one, another provider, or one turned destructive.
+				'reconnect' => array_values( array_diff( $listed, $served ) ),
 				'older'     => isset( $seen[ $key ] ) ? 0 : $count[ $key ] - 1,
 			);
 			$seen[ $key ] = true;
@@ -186,16 +190,23 @@ final class Connections {
 			esc_html__( 'Last used', 'ai-with-me' ),
 			esc_html__( 'Can use', 'ai-with-me' )
 		);
+		$label = static fn( $name ) => wp_has_ability( $name ) ? wp_get_ability( $name )->get_label() : $name;
 		foreach ( $rows as $row ) {
-			$labels = array_map( static fn( $name ) => wp_has_ability( $name ) ? wp_get_ability( $name )->get_label() : $name, $row['abilities'] );
+			$labels = array_map( $label, $row['abilities'] );
 			printf(
-				'<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>',
+				'<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s',
 				esc_html( $row['app'] ),
 				esc_html( $row['user'] ),
 				esc_html( self::when( $row['connected'] ) ),
 				esc_html( null === $row['last_used'] ? __( 'Never', 'ai-with-me' ) : self::when( $row['last_used'] ) ),
 				esc_html( array() === $labels ? __( 'Nothing switched on', 'ai-with-me' ) : implode( ', ', $labels ) )
 			);
+			if ( array() !== $row['reconnect'] ) {
+				/* translators: %s: tool names, separated by commas. */
+				$hint = sprintf( __( 'Some tools need you to connect again: %s.', 'ai-with-me' ), implode( ', ', array_map( $label, $row['reconnect'] ) ) );
+				printf( '<p class="description">%s</p>', esc_html( $hint ) );
+			}
+			echo '</td><td>';
 			self::button( 'aiwm_disconnect', $row['grant_id'], __( 'Disconnect', 'ai-with-me' ) );
 			if ( $row['older'] > 0 ) {
 				/* translators: %d: how many older connections. */
@@ -265,17 +276,19 @@ final class Connections {
 	}
 
 	/**
-	 * Back to the page after an action, or a 403 that says why.
+	 * Back to the page after an action, or an error page that says why: the error's own status (500 for a server
+	 * error), else 403.
 	 *
 	 * @param true|int|WP_Error $result The action's result; an int is a count.
 	 */
 	private static function finish( bool|int|WP_Error $result, string $done ): void {
 		if ( is_wp_error( $result ) ) {
+			$data = $result->get_error_data();
 			wp_die(
 				esc_html( $result->get_error_message() ),
 				'',
 				array(
-					'response'  => 403,
+					'response'  => is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 403,
 					'back_link' => true,
 				)
 			);

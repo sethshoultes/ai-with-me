@@ -11,7 +11,7 @@
 			"name": "ai-with-me/site-info",
 			"feature": "read",
 			"label": "Site info",
-			"description": "Returns the site name, description, address, time zone, language, its categories, its 100 most used tags, who you are signed in as, and this plugin's version, feature contract version and switched-on features. Call this first to learn the site.",
+			"description": "Returns the site name, description, address, time zone, language, its categories, its 100 most used tags, who you are signed in as, and this plugin's version, feature contract version and switched-on features. Call this first to learn the site. If categories or tags could not be read, that field is left out.",
 			"input_schema": {
 				"type": "object",
 				"additionalProperties": false,
@@ -253,7 +253,7 @@
 			"name": "ai-with-me/get-post",
 			"feature": "read",
 			"label": "Get post",
-			"description": "Returns one post with its content and excerpt. Only posts you may read; pages and media are not available.",
+			"description": "Returns one post with its content and excerpt. Only posts you may read; pages and media are not available. If its categories or tags could not be read, that field is left out.",
 			"input_schema": {
 				"type": "object",
 				"additionalProperties": false,

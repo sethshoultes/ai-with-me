@@ -89,8 +89,6 @@ final class Consent {
 	/**
 	 * GET: checks the request and shows the page. Until the user is signed in and may edit posts, nothing is looked
 	 * up or fetched and the redirect is never used; until the redirect is validated, errors show here.
-	 *
-	 * @param array<string,mixed> $query Query parameters.
 	 */
 	private static function ask( array $query, int $user_id ): Reply {
 		foreach ( self::FIELDS as $field ) {
@@ -176,9 +174,6 @@ final class Consent {
 	 * POST: Allow or Cancel. Needs this site's own Origin, the nonce for this request, the cookie set with the page, and
 	 * the same user. The stored request is keyed by user too, so another user's attempt misses it; the right user's
 	 * attempt uses it up.
-	 *
-	 * @param array<string,mixed> $post    POST fields.
-	 * @param array<string,mixed> $cookies Cookies.
 	 */
 	private static function decide( array $post, array $cookies, int $user_id, ?string $origin ): Reply {
 		$expired = __( 'This connection request has expired or was already answered. Start connecting again from the app.', 'ai-with-me' );
@@ -270,11 +265,7 @@ final class Consent {
 		return new Reply( 302, self::headers() + array( 'Location' => $location ), '' );
 	}
 
-	/**
-	 * $url with $params appended to its query.
-	 *
-	 * @param array<string,mixed> $params Parameters.
-	 */
+	/** $url with $params appended to its query. */
 	private static function with_query( string $url, array $params ): string {
 		if ( array() === $params ) {
 			return $url;

@@ -34,6 +34,48 @@ final class Stores {
 	/** @var array<string,class-string<Provider>> Provider name => class. */
 	private static array $providers = array( 'tables' => TablesStore::class );
 
+	/** Where a plugin adds a store provider, with add_provider(). Fired once, on plugins_loaded. */
+	public const PROVIDER_ACTION = 'aiwm_register_store_providers';
+
+	private static bool $providers_open = false;
+
+	private static bool $providers_fired = false;
+
+	public static function register_providers(): void {
+		if ( self::$providers_fired || ! doing_action( 'plugins_loaded' ) ) {
+			return;
+		}
+		self::$providers_fired = true;
+		self::$providers_open  = true;
+		try {
+			do_action( self::PROVIDER_ACTION ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- aiwm_register_store_providers.
+		} finally {
+			self::$providers_open = false;
+		}
+	}
+
+	/**
+	 * Adds a provider, only on PROVIDER_ACTION. The name is `<slug>/<name>`, where the slug must be the calling plugin's
+	 * own folder, so no plugin can take another's names or core's; the class must be an instantiable Provider. A
+	 * refusal is shown to administrators, as a refused feature is. A chosen provider that is later gone gives NoStore.
+	 *
+	 * @param class-string $provider The provider class.
+	 */
+	public static function add_provider( string $name, string $provider ): bool {
+		$caller = Features::caller_plugin();
+		$slug   = strtok( $name, '/' );
+		if ( ! self::$providers_open || 1 !== preg_match( '#^[a-z0-9-]+/[a-z0-9_-]+$#D', $name ) || Plugin::SLUG === $slug || ( $caller['slug'] ?? null ) !== $slug ) {
+			/* translators: %s: a store provider name. */
+			return Features::refuse( sprintf( __( 'the store "%s" was refused: it must be added on aiwm_register_store_providers, named after the plugin that adds it.', 'ai-with-me' ), $name ) );
+		}
+		if ( isset( self::$providers[ $name ] ) || ! is_subclass_of( $provider, Provider::class ) || ! ( new \ReflectionClass( $provider ) )->isInstantiable() ) {
+			/* translators: %s: a store provider name. */
+			return Features::refuse( sprintf( __( 'the store "%s" was refused: the name is taken, or its class is not a store provider.', 'ai-with-me' ), $name ) );
+		}
+		self::$providers[ $name ] = $provider;
+		return true;
+	}
+
 	/**
 	 * The first thing wrong with a store declaration, or null. Features calls it for register()'s `store` key.
 	 *
@@ -59,10 +101,10 @@ final class Stores {
 		return null;
 	}
 
-	/** The scope a plugin's feature keeps its records under, for uninstall, when the feature is no longer registered. */
 	/** The longest scope the providers can key: the tables' scope column. */
 	public const MAX_SCOPE = 191;
 
+	/** The scope a plugin's feature keeps its records under, for uninstall, when the feature is no longer registered. */
 	public static function scope( string $plugin_file, string $feature ): string {
 		return plugin_basename( $plugin_file ) . '|' . $feature;
 	}
@@ -125,6 +167,9 @@ final class Stores {
 			if ( is_wp_error( $n ) ) {
 				$failed[ $name ] = $n->get_error_message();
 			}
+		}
+		foreach ( array_diff( array_filter( (array) get_option( self::OPTION, array() ), 'is_string' ), array_keys( self::$providers ) ) as $name ) {
+			$failed[ $name ] = 'its plugin is not active, so they were left';
 		}
 		foreach ( $failed as $name => $why ) {
 			// Visible in the error log; WordPress gives deleted_user no way to refuse.

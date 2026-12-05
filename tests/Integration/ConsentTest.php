@@ -526,13 +526,16 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( hash( 'sha256', $code ), $stored );
 		$this->assertStringNotContainsString( $code, $stored, 'Only the hash is stored.' );
 
+		$redeemed = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
+		$this->assertEqualsWithDelta( microtime( true ), $redeemed['issued_at'], 5.0, 'the issue time travels with the code' );
+		unset( $redeemed['issued_at'] );
 		$this->assertSame(
 			array(
 				'user_id'   => $this->editor,
 				'scope'     => 'site',
 				'abilities' => $abilities,
 			),
-			AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null )
+			$redeemed
 		);
 		$this->assertWPError( AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null ) );
 	}

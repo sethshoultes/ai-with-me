@@ -69,7 +69,6 @@ final class TokenEndpoint {
 	 * Redeems a code for a new grant and its first pair.
 	 *
 	 * @param array<string,string> $p Request parameters.
-	 * @return array<string,mixed>|WP_Error
 	 */
 	private static function exchange( array $p, string $client_id ): array|WP_Error {
 		foreach ( array( 'code', 'redirect_uri', 'code_verifier' ) as $field ) {
@@ -86,6 +85,12 @@ final class TokenEndpoint {
 		if ( 0 === $grant ) {
 			return new WP_Error( 'server_error', __( 'The connection could not be saved.', 'ai-with-me' ), array( 'status' => 500 ) );
 		}
+		// redeem() checked the code against its user; checked again now the grant exists, so a change that landed in
+		// between cannot leave it live. Another request's change clears only its own cache, so drop this request's copy.
+		clean_user_cache( $code['user_id'] );
+		if ( ! get_userdata( $code['user_id'] ) || Tokens::revoked_since( $code['user_id'], $code['issued_at'] ) ) {
+			return Tokens::revoke_grant( $grant ) ? AuthCodes::invalid() : Tokens::revoke_failed();
+		}
 		$spent = AuthCodes::spent( $p['code'], $grant );
 		if ( is_wp_error( $spent ) ) {
 			return $spent;
@@ -98,11 +103,7 @@ final class TokenEndpoint {
 		return $pair;
 	}
 
-	/**
-	 * The form parameters, every one a string.
-	 *
-	 * @return array<string,string>|WP_Error
-	 */
+	/** The form parameters, every one a string. */
 	private static function params( WP_REST_Request $request ): array|WP_Error {
 		$p = $request->get_body_params();
 		foreach ( $p as $value ) {
@@ -118,7 +119,6 @@ final class TokenEndpoint {
 	 * secret; a wrong one is counted per client and address, and only wrong ones are ever limited.
 	 *
 	 * @param array<string,string> $p Request parameters.
-	 * @return array<string,mixed>|WP_Error
 	 */
 	private static function client( array $p ): array|WP_Error {
 		$client = isset( $p['client_id'] ) ? Clients::find( $p['client_id'] ) : null;

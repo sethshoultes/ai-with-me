@@ -20,8 +20,6 @@ final class OneTime {
 	/**
 	 * Stores $data under sha256($secret) for $ttl seconds, as `aiwm_<kind>_<hash>_<expiry>`, and deletes expired rows
 	 * of the same kind.
-	 *
-	 * @param array<string,mixed> $data Stored value.
 	 */
 	public static function put( string $kind, string $secret, array $data, int $ttl ): bool {
 		global $wpdb;
@@ -41,8 +39,6 @@ final class OneTime {
 	 * Deletes the row and returns its data, or null when it is missing, already taken or expired. Only the request
 	 * whose DELETE removed the row gets it, and only with the value it read: a row rewritten in between is read again
 	 * once, so the caller never acts on a value the row no longer holds. A database fault is a server_error, never null.
-	 *
-	 * @return array<string,mixed>|WP_Error|null
 	 */
 	public static function take( string $kind, string $secret ): array|WP_Error|null {
 		global $wpdb;
@@ -63,11 +59,7 @@ final class OneTime {
 		return null;
 	}
 
-	/**
-	 * A live row's data, left in place; null when it is missing or expired; a server_error on a database fault.
-	 *
-	 * @return array<string,mixed>|WP_Error|null
-	 */
+	/** A live row's data, left in place; null when it is missing or expired; a server_error on a database fault. */
 	public static function read( string $kind, string $secret ): array|WP_Error|null {
 		$row = self::find( $kind, $secret );
 		return is_array( $row ) ? self::data( $row ) : $row;
@@ -96,7 +88,6 @@ final class OneTime {
 	 * a server_error when the database fails.
 	 *
 	 * @param array<string,mixed> $data The new row's value.
-	 * @return array<string,mixed>|WP_Error|null
 	 */
 	public static function take_into( string $kind, string $secret, string $into_kind, array $data, int $ttl ): array|WP_Error|null {
 		global $wpdb;
@@ -130,8 +121,6 @@ final class OneTime {
 	/**
 	 * Replaces the data of a live row in one UPDATE, keeping its expiry. False when the row is missing, taken or
 	 * expired; a server_error when the database fails.
-	 *
-	 * @param array<string,mixed> $data New value.
 	 */
 	public static function replace( string $kind, string $secret, array $data ): bool|WP_Error {
 		global $wpdb;

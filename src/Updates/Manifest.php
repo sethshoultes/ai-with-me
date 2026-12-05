@@ -21,7 +21,6 @@ final class Manifest {
 	 * slug, version, package and zip hash. Every format is checked before sodium is called, so it never throws.
 	 * There is no expiry: replays are stopped by Checker::latest()'s version checks.
 	 *
-	 * @param string               $json        The manifest document.
 	 * @param array<string,string> $public_keys Key id to public key, 64 lowercase hex.
 	 * @return array<string,mixed>|WP_Error The payload.
 	 */

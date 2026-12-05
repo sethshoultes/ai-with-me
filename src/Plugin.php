@@ -48,6 +48,7 @@ final class Plugin {
 			return;
 		}
 		add_action( 'plugins_loaded', array( Schema::class, 'maybe_upgrade' ) );
+		add_action( 'plugins_loaded', array( Stores::class, 'register_providers' ) );
 		add_action( 'admin_notices', array( Features::class, 'notice' ) );
 		// Every feature registers before the first category does, however early the registry is first touched.
 		add_action( 'wp_abilities_api_categories_init', array( Features::class, 'fire' ), PHP_INT_MIN );
@@ -66,6 +67,9 @@ final class Plugin {
 		Health::register();
 		add_filter( 'debug_information', array( RateLimit::class, 'debug_information' ) );
 		add_action( 'deleted_user', array( Tokens::class, 'revoke_user' ) );
+		add_action( 'wp_set_password', array( Tokens::class, 'revoke_on_set_password' ), 10, 3 );
+		add_action( 'after_password_reset', array( Tokens::class, 'revoke_on_password_reset' ) );
+		add_action( 'profile_update', array( Tokens::class, 'revoke_on_profile_password_change' ), 10, 2 );
 		add_action( 'deleted_user', array( Stores::class, 'purge_owner' ) );
 		add_action( self::DAILY, array( self::class, 'daily' ) );
 		add_action( 'init', array( self::class, 'schedule' ) );
@@ -78,8 +82,6 @@ final class Plugin {
 
 	/**
 	 * Core's default features, registered through the same contract an add-on uses.
-	 *
-	 * @return array<int,array<string,mixed>>
 	 */
 	public static function default_features(): array {
 		$can  = array(
@@ -131,11 +133,7 @@ final class Plugin {
 		);
 	}
 
-	/**
-	 * Activation. Multisite is refused outright, network-wide or per site.
-	 *
-	 * @param bool $network_wide Whether this is a network activation.
-	 */
+	/** Activation. Multisite is refused outright, network-wide or per site. */
 	public static function activate( bool $network_wide ): void {
 		if ( $network_wide || is_multisite() ) {
 			deactivate_plugins( plugin_basename( self::FILE ), true, $network_wide );
@@ -159,6 +157,7 @@ final class Plugin {
 	/** The daily cleanup: expired tokens, long-revoked grants, clients left with no grant, ended rate-limit windows. */
 	public static function daily(): void {
 		Tokens::purge_expired();
+		Tokens::revoke_dead();
 		Tokens::purge_revoked();
 		Clients::prune();
 		RateLimit::purge();

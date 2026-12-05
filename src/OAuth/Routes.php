@@ -48,11 +48,7 @@ final class Routes {
 		return new WP_REST_Response( null, 302, array( 'Location' => $url ) );
 	}
 
-	/**
-	 * An OAuth error body: error and error_description, with the error's status.
-	 *
-	 * @param WP_Error $e The error.
-	 */
+	/** An OAuth error body: error and error_description, with the error's status. */
 	public static function error( WP_Error $e ): WP_REST_Response {
 		$data = $e->get_error_data();
 		return new WP_REST_Response(
@@ -64,13 +60,7 @@ final class Routes {
 		);
 	}
 
-	/**
-	 * Registers one public route under our namespace.
-	 *
-	 * @param string   $route    Route.
-	 * @param string   $method   HTTP method.
-	 * @param callable $callback Handler.
-	 */
+	/** Registers one public route under our namespace. */
 	private static function route( string $route, string $method, callable $callback ): void {
 		register_rest_route(
 			Plugin::REST_NS,
