@@ -3,7 +3,7 @@
  * Plugin Name:       AI With Me
  * Plugin URI:        https://ai-with-me.com
  * Description:       Lets AI clients work with this site through the Abilities API.
- * Version:           0.2.2
+ * Version:           0.3.0
  * Requires at least: 6.9
  * Requires PHP:      8.1
  * Requires Plugins:  mcp-adapter
@@ -61,6 +61,7 @@ require_once __DIR__ . '/src/Store/Stores.php';
 require_once __DIR__ . '/src/Store/TablesStore.php';
 require_once __DIR__ . '/src/Abilities/SiteInfo.php';
 require_once __DIR__ . '/src/Abilities/Posts.php';
+require_once __DIR__ . '/src/Abilities/Publish.php';
 require_once __DIR__ . '/src/Abilities/Write.php';
 require_once __DIR__ . '/src/Abilities/Terms.php';
 require_once __DIR__ . '/src/Abilities/ImageMetadata.php';

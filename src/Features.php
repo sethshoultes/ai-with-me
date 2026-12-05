@@ -45,7 +45,7 @@ final class Features {
 	public const OPTION = Plugin::PREFIX . 'features';
 
 	/** Feature ids reserved for core's default features. */
-	public const RESERVED_IDS = array( 'read', 'drafts', 'images', 'terms' );
+	public const RESERVED_IDS = array( 'read', 'drafts', 'images', 'terms', 'publish' );
 
 	/** Core's name as notices show it. Core-ness is decided by plugin basename, never by a name. */
 	private const CORE_NAME = 'AI With Me';
@@ -474,6 +474,20 @@ final class Features {
 			}
 		}
 		return $names;
+	}
+
+	/** The publish feature's tool names (#82). */
+	public static function publish_tools(): array {
+		wp_get_abilities(); // As in listed().
+		return array_keys( self::$features['publish']['tools'] ?? array() );
+	}
+
+	/**
+	 * What a grant is served: $names (from served_names()) without the publish tools until its person switched
+	 * publishing on for it. The one filter for serving and for the connections screen.
+	 */
+	public static function for_grant( array $names, ?string $publish_on ): array {
+		return null === $publish_on ? array_values( array_diff( $names, self::publish_tools() ) ) : $names;
 	}
 
 	/** On admin_notices: every refused feature, for those who manage plugins. */

@@ -36,7 +36,7 @@ final class Server {
 			Plugin::REST_NS,
 			self::ROUTE,
 			'AI With Me',
-			__( 'Works with this WordPress site: reads its posts and leaves new posts and changes as drafts for a person to review and publish.', 'ai-with-me' ),
+			__( 'Works with this WordPress site: reads its posts and leaves new posts and changes as drafts for a person to review. Publishes only when that person has switched publishing on for this app.', 'ai-with-me' ),
 			Plugin::VERSION,
 			array( \WP\MCP\Transport\HttpTransport::class ),
 			QuietErrorHandler::class,

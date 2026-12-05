@@ -255,7 +255,7 @@ class McpServerTest extends WP_UnitTestCase {
 			array(
 				'version'  => Plugin::VERSION,
 				'contract' => Features::CONTRACT,
-				'features' => array( 'read', 'drafts', 'images', 'terms' ),
+				'features' => array( 'read', 'drafts', 'images', 'terms', 'publish' ),
 			),
 			$result['_meta'][ Server::META_KEY ]
 		);

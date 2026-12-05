@@ -284,7 +284,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '&lt;script&gt;alert(1)&lt;/script&gt;&quot;&#039;', $page );
 		$this->assertStringContainsString( '&lt;img src=x onerror=alert(2)&gt;', $page );
 		$this->assertStringContainsString( esc_html( Server::url() ), $page, 'the How to connect line names the MCP URL' );
-		$this->assertStringContainsString( 'Your AI app writes drafts only. You review and publish them here in WordPress.', $page );
+		$this->assertStringContainsString( 'Your AI app writes drafts by default. It publishes only when you switch publishing on for it below.', $page );
 		$this->assertStringNotContainsString( '<script', $page, 'no inline script on the page' );
 	}
 

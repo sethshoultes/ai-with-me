@@ -346,7 +346,7 @@ final class Consent {
 			? '<p>' . esc_html__( 'No features are switched on here, so it could not do anything on this site.', 'ai-with-me' ) . '</p>'
 			: '<p>' . esc_html__( 'It will be able to use:', 'ai-with-me' ) . '</p><ul class="features">' . $can . '</ul>';
 		if ( $core ) {
-			$can .= '<p>' . esc_html__( 'AI With Me\'s own features cannot publish, schedule or delete posts; their changes stay in drafts.', 'ai-with-me' ) . '</p>';
+			$can .= '<p>' . esc_html__( 'AI With Me\'s own features write drafts by default. They publish only after you switch publishing on for this app, and they never delete posts.', 'ai-with-me' ) . '</p>';
 		}
 
 		$body = sprintf(

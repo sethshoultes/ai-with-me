@@ -45,7 +45,7 @@ class WriteAbilitiesTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<!-- wp:heading', get_post( $r['id'] )->post_content );
 		$this->assertStringContainsString( 'post.php?post=' . $r['id'], $r['edit_link'] );
 		$this->assertStringContainsString( 'preview=true', $r['preview_link'] );
-		$this->assertSame( 'Open edit_link to review and publish it in WordPress.', $r['next_step'] );
+		$this->assertSame( 'Open edit_link to review it in WordPress. It stays a draft until it is published.', $r['next_step'] );
 	}
 
 	public function test_create_post_rejects_status_or_author_in_input(): void {
@@ -736,9 +736,10 @@ class WriteAbilitiesTest extends WP_UnitTestCase {
 		$this->assertSame( array(), wp_get_post_tags( $id ) );
 	}
 
-	public function test_there_is_no_publish_schedule_or_trash_ability(): void {
-		foreach ( array( 'publish-post', 'schedule-post', 'trash-post', 'delete-post' ) as $n ) {
+	public function test_publishing_is_only_the_publish_feature_and_nothing_trashes(): void {
+		foreach ( array( 'schedule-post', 'trash-post', 'delete-post' ) as $n ) {
 			$this->assertFalse( wp_has_ability( 'ai-with-me/' . $n ) );
 		}
+		$this->assertSame( 'ai-with-me-publish', wp_get_ability( 'ai-with-me/publish-post' )->get_category() );
 	}
 }

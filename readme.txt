@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.2.2
+Stable tag: 0.3.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -27,9 +27,9 @@ Then you open the link it gives you, read the draft, change what you like, and p
 * Add an image to your Media Library, from a web address or sent straight from the app.
 * Set the categories and tags on a draft. It can create a new one only when you are allowed to manage categories.
 
-**What it can never do**
+**Drafts by default, publishing when you turn it on**
 
-AI With Me's own tools cannot publish, schedule or delete anything. If it tries to change a post that is already live, it is told to leave it alone and let you edit it in WordPress. Pages, comments, users, plugins and settings are out of reach.
+Your AI app writes drafts. It can publish, schedule or unpublish your own posts only after you switch publishing on for that app in Settings > AI connections, where every publish is listed with an undo. An administrator can switch publishing off for the whole site. It never deletes anything, and it cannot change a post that is already live. Pages, comments, users, plugins and settings are out of reach.
 
 **Who it works for**
 
@@ -51,7 +51,7 @@ AI apps that let you add your own connector. Your site needs a public https addr
 
 = Will it ever publish something without me? =
 
-No. The tools that come with AI With Me cannot publish, schedule or delete anything. Everything they write is a draft that only you and your team can see until a person publishes it in WordPress.
+Not unless you turn it on. By default everything it writes is a draft that only you and your team can see until a person publishes it. If you switch publishing on for an app in Settings > AI connections, that app can publish and schedule your own posts, and each one is listed there with an undo. The undo cannot recall what publishing already sent out, such as feeds and emails.
 
 = Can another plugin add more? =
 
@@ -125,6 +125,11 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.3.0 =
+* Your AI app can now publish, schedule and unpublish your own posts, if you turn that on for it. Publishing is off for every app until you switch it on in Settings > AI connections.
+* WordPress still decides: an app can publish only if the person it signs in as may publish posts, so a contributor's app never can.
+* Every publish is listed on Settings > AI connections with an undo. An administrator can switch publishing off for the whole site.
 
 = 0.2.2 =
 * A stored note's id must be exactly a UUID. An id with a line break after it is now refused, as any other bad id is.

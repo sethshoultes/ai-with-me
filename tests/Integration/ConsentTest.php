@@ -286,14 +286,14 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'st/a+te', $r->body, 'The state never reaches the page.' );
 	}
 
-	public function test_page_lists_core_features_and_says_they_cannot_publish(): void {
+	public function test_page_lists_core_features_and_says_publishing_waits_for_the_switch(): void {
 		$r = $this->get( $this->query() );
 		foreach ( Features::listed() as $feature ) {
 			$this->assertTrue( $feature['core'] );
 			$this->assertStringContainsString( '<strong>' . esc_html( $feature['label'] ) . '</strong>: ' . esc_html( $feature['consent'] ), $r->body );
 		}
-		$this->assertCount( 4, Features::listed() );
-		$this->assertStringContainsString( 'AI With Me&#039;s own features cannot publish, schedule or delete posts; their changes stay in drafts.', $r->body );
+		$this->assertCount( 5, Features::listed() );
+		$this->assertStringContainsString( 'AI With Me&#039;s own features write drafts by default. They publish only after you switch publishing on for this app, and they never delete posts.', $r->body );
 		$this->assertStringNotContainsString( '(from ', $r->body, 'core features name no plugin' );
 		// Core's own destructive tools get core's wording too.
 		$this->assertStringContainsString( 'Update draft post can change or remove what is already on this site.', $r->body );
@@ -341,7 +341,7 @@ class ConsentTest extends WP_UnitTestCase {
 	public function test_approved_names_are_carried_on_the_request_and_the_code(): void {
 		$core_names = array_merge( ...array_map( static fn( $f ) => array_keys( $f['tools'] ), Features::listed() ) );
 		$core       = Features::approvals( Features::listed() );
-		$this->assertCount( 7, $core );
+		$this->assertCount( 9, $core );
 		$this->assertSame(
 			array(
 				'provider'    => 'ai-with-me/ai-with-me.php',
@@ -358,7 +358,7 @@ class ConsentTest extends WP_UnitTestCase {
 		global $wpdb;
 		$row  = json_decode( (string) $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_consent\_%'" ), true ); // phpcs:ignore WordPress.DB
 		$want = array_merge( $core, self::approve( array( 'acme/remember', 'acme/forget' ) ) );
-		$this->assertSame( 'aiwm-test-example-addon/example-addon.php', $want[7]['provider'] );
+		$this->assertSame( 'aiwm-test-example-addon/example-addon.php', $want[9]['provider'] );
 		$this->assertSame( $want, $row['abilities'] );
 
 		// Switched off while the page is open: the code still carries what the person saw, and serving re-checks.
@@ -472,7 +472,14 @@ class ConsentTest extends WP_UnitTestCase {
 
 		// A refusal or an error goes back to the address actually used too.
 		$this->assertSame( 'access_denied', $this->redirected( $this->decide( 'cancel', array( 'redirect_uri' => $port ) ), $port )['error'] );
-		$bad = $this->get( $this->query( array( 'redirect_uri' => $port, 'response_type' => 'token' ) ) );
+		$bad = $this->get(
+			$this->query(
+				array(
+					'redirect_uri'  => $port,
+					'response_type' => 'token',
+				)
+			)
+		);
 		$this->assertSame( 'unsupported_response_type', $this->redirected( $bad, $port )['error'] );
 
 		foreach ( array( 'http://localhost:62928/other', 'http://localhost.evil.com:62928/callback', 'http://127.0.0.1@example.com/callback' ) as $uri ) {

@@ -9,6 +9,7 @@ namespace AIWithMe;
 
 use AIWithMe\Abilities\Media;
 use AIWithMe\Abilities\Posts;
+use AIWithMe\Abilities\Publish;
 use AIWithMe\Abilities\SiteInfo;
 use AIWithMe\Abilities\Terms;
 use AIWithMe\Abilities\Write;
@@ -32,7 +33,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.2.2';
+	public const VERSION = '0.3.0';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */
@@ -128,6 +129,15 @@ final class Plugin {
 				'consent' => __( 'Set the categories and tags of drafts.', 'ai-with-me' ),
 				'tools'   => array(
 					Terms::NAME => array( 'execute_callback' => array( Terms::class, 'set' ) ) + $can,
+				),
+			),
+			$base + array(
+				'id'      => 'publish',
+				'label'   => __( 'Publishing', 'ai-with-me' ),
+				'consent' => __( 'Publish, schedule and unpublish your own posts. Off until you switch it on for this app in Settings > AI connections, where each one is listed with an undo.', 'ai-with-me' ),
+				'tools'   => array(
+					Publish::PUBLISH_NAME   => array( 'execute_callback' => array( Publish::class, 'publish' ) ) + $can,
+					Publish::UNPUBLISH_NAME => array( 'execute_callback' => array( Publish::class, 'unpublish' ) ) + $can,
 				),
 			),
 		);

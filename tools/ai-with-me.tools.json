@@ -4,7 +4,8 @@
 		"read",
 		"drafts",
 		"images",
-		"terms"
+		"terms",
+		"publish"
 	],
 	"tools": [
 		{
@@ -823,6 +824,213 @@
 				"readonly": false,
 				"destructive": false,
 				"idempotent": false
+			}
+		},
+		{
+			"name": "ai-with-me/publish-post",
+			"feature": "publish",
+			"label": "Publish post",
+			"description": "Publishes a draft or pending post by the person you sign in as, or with at (UTC, Y-m-d H:i:s, at least 2 minutes ahead) schedules it. Only when the person has switched publishing on for this app. Returns the post with its real status and date: a draft that already carries a future date is scheduled, not published. Each one is listed in WordPress with an undo.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"post_id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"at": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"post_id"
+				]
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string"
+					},
+					"live": {
+						"type": "boolean"
+					},
+					"date": {
+						"type": "string"
+					},
+					"modified": {
+						"type": "string"
+					},
+					"date_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"modified_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"link": {
+						"type": "string"
+					},
+					"edit_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"preview_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"author": {
+						"type": "string"
+					},
+					"categories": {
+						"type": "array",
+						"items": {
+							"type": "integer"
+						}
+					},
+					"tags": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"featured_image": {
+						"type": [
+							"integer",
+							"null"
+						]
+					},
+					"password_protected": {
+						"type": "boolean"
+					},
+					"next_step": {
+						"type": "string"
+					}
+				}
+			},
+			"annotations": {
+				"readonly": false,
+				"destructive": true,
+				"idempotent": true
+			}
+		},
+		{
+			"name": "ai-with-me/unpublish-post",
+			"feature": "publish",
+			"label": "Unpublish post",
+			"description": "Moves a live or scheduled post that this app published back to draft. Only when the person has switched publishing on for this app.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"post_id": {
+						"type": "integer",
+						"minimum": 1
+					}
+				},
+				"required": [
+					"post_id"
+				]
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string"
+					},
+					"live": {
+						"type": "boolean"
+					},
+					"date": {
+						"type": "string"
+					},
+					"modified": {
+						"type": "string"
+					},
+					"date_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"modified_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"link": {
+						"type": "string"
+					},
+					"edit_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"preview_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"author": {
+						"type": "string"
+					},
+					"categories": {
+						"type": "array",
+						"items": {
+							"type": "integer"
+						}
+					},
+					"tags": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"featured_image": {
+						"type": [
+							"integer",
+							"null"
+						]
+					},
+					"password_protected": {
+						"type": "boolean"
+					},
+					"next_step": {
+						"type": "string"
+					}
+				}
+			},
+			"annotations": {
+				"readonly": false,
+				"destructive": true,
+				"idempotent": true
 			}
 		}
 	]

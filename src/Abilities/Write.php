@@ -1,6 +1,6 @@
 <?php
 /**
- * Draft-only write abilities: create and update a post.
+ * Draft write abilities: create and update a post. They never publish; that is the publish feature (Publish).
  *
  * @package AIWithMe
  */
@@ -92,7 +92,7 @@ final class Write {
 	public static function reply( WP_Post $p ): array {
 		$fresh = get_post( $p->ID );
 		return Posts::shape( $fresh instanceof WP_Post ? $fresh : $p, false ) + array(
-			'next_step' => __( 'Open edit_link to review and publish it in WordPress.', 'ai-with-me' ),
+			'next_step' => __( 'Open edit_link to review it in WordPress. It stays a draft until it is published.', 'ai-with-me' ),
 		);
 	}
 

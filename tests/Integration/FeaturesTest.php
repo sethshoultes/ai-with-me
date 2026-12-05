@@ -65,13 +65,15 @@ class FeaturesTest extends WP_UnitTestCase {
 		$split = array_map( static fn( $t ) => $t['feature'], self::shipped() );
 		$this->assertSame(
 			array(
-				'ai-with-me/site-info'   => 'read',
-				'ai-with-me/list-posts'  => 'read',
-				'ai-with-me/get-post'    => 'read',
-				'ai-with-me/create-post' => 'drafts',
-				'ai-with-me/update-post' => 'drafts',
-				'ai-with-me/set-terms'   => 'terms',
-				'ai-with-me/add-image'   => 'images',
+				'ai-with-me/site-info'      => 'read',
+				'ai-with-me/list-posts'     => 'read',
+				'ai-with-me/get-post'       => 'read',
+				'ai-with-me/create-post'    => 'drafts',
+				'ai-with-me/update-post'    => 'drafts',
+				'ai-with-me/set-terms'      => 'terms',
+				'ai-with-me/add-image'      => 'images',
+				'ai-with-me/publish-post'   => 'publish',
+				'ai-with-me/unpublish-post' => 'publish',
 			),
 			$split
 		);
@@ -591,9 +593,21 @@ class FeaturesTest extends WP_UnitTestCase {
 				'filename'    => 'pixel.png',
 			),
 		);
-		$this->assertEqualSets( array_keys( self::shipped() ), array_keys( $input ) );
+		$this->assertEqualSets(
+			array_keys( self::shipped() ),
+			array_keys( $input ) + array(
+				7 => 'ai-with-me/publish-post',
+				8 => 'ai-with-me/unpublish-post',
+			)
+		);
 		foreach ( $input as $name => $args ) {
 			$this->assertNotWPError( wp_get_ability( $name )->execute( $args ), $name );
 		}
+		// The publish tools run too, and with no connection signed in they refuse rather than publish.
+		foreach ( array( 'ai-with-me/publish-post', 'ai-with-me/unpublish-post' ) as $name ) {
+			$r = wp_get_ability( $name )->execute( array( 'post_id' => $draft ) );
+			$this->assertSame( 'publishing_off', $r->get_error_code(), $name );
+		}
+		$this->assertSame( 'draft', get_post_status( $draft ) );
 	}
 }

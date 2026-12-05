@@ -70,14 +70,14 @@ class ReadAbilitiesTest extends WP_UnitTestCase {
 			array(
 				'version'  => \AIWithMe\Plugin::VERSION,
 				'contract' => \AIWithMe\Features::CONTRACT,
-				'features' => array( 'read', 'drafts', 'images', 'terms' ),
+				'features' => array( 'read', 'drafts', 'images', 'terms', 'publish' ),
 			),
 			$info['plugin']
 		);
 
 		update_option( \AIWithMe\Features::OPTION, array( \AIWithMe\Features::switch_key( 'images' ) => false ) );
 		$info = wp_get_ability( 'ai-with-me/site-info' )->execute( array() );
-		$this->assertSame( array( 'read', 'drafts', 'terms' ), $info['plugin']['features'] );
+		$this->assertSame( array( 'read', 'drafts', 'terms', 'publish' ), $info['plugin']['features'] );
 	}
 
 	public function test_subscriber_cannot_run_any_read_ability(): void {
