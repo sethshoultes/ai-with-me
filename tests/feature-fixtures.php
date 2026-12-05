@@ -54,8 +54,13 @@ trait Aiwm_Feature_Fixtures {
 		return $p->getValue();
 	}
 
+	/**
+	 * Abilities register lazily on the first wp_get_abilities(). Run that first, so a test that is the first to touch
+	 * the registry does not snapshot it empty and then unregister core's abilities as its own on restore.
+	 */
 	private function snapshot_registry(): void {
 		if ( null === $this->registry_snapshot ) {
+			wp_get_abilities();
 			foreach ( array( 'features', 'registered', 'problems', 'fired', 'open' ) as $prop ) {
 				$this->registry_snapshot[ $prop ] = self::registry( $prop );
 			}

@@ -151,6 +151,13 @@ class ManifestTest extends WP_UnitTestCase {
 		$this->assertArrayHasKey( 'k1', Checker::PUBLIC_KEYS );
 	}
 
+	public function test_sign_release_refuses_a_slug_that_is_not_a_plugin_folder_before_reading_the_key(): void {
+		$cmd = sprintf( 'AIWM_SIGNING_KEY=not-a-key php %s --key-id k1 --slug %s x.zip 1.2.0 c.txt 2>&1', escapeshellarg( dirname( __DIR__, 2 ) . '/bin/sign-release.php' ), escapeshellarg( '../evil' ) );
+		exec( $cmd, $out, $code ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+		$this->assertNotSame( 0, $code );
+		$this->assertStringContainsString( 'the slug must be', implode( "\n", $out ) );
+	}
+
 	public function test_all_zero_signature_or_key_is_bad_signature_not_an_exception(): void {
 		// Native sodium returns false here; sodium_compat throws SodiumException, which verify() catches.
 		$doc              = json_decode( $this->manifest( $this->payload() ), true );

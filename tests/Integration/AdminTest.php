@@ -155,6 +155,68 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertWPError( Connections::disconnect( $grant, $this->author ), 'an already revoked grant is gone' );
 	}
 
+	/** A revoke the database refuses shows the failure, never "Disconnected", and leaves no token that works. */
+	public function test_a_failed_disconnect_says_so_and_leaves_no_live_token(): void {
+		global $wpdb;
+		$grant = $this->grant( $this->author, 'Muse' );
+		$pair  = Tokens::issue_pair( $grant, null );
+		$break = static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at" ) ? 'SELECT * FROM aiwm_no_such_table_x' : $q;
+		add_filter( 'query', $break );
+		$wpdb->suppress_errors( true );
+		try {
+			$this->post_as( $this->author, 'handle_disconnect', array( 'grant_id' => (string) $grant ), 'aiwm_disconnect_' . $grant );
+			$this->fail( 'Expected the failure notice.' );
+		} catch ( WPDieException $e ) {
+			$this->assertSame( Tokens::revoke_failed()->get_error_message(), $e->getMessage() );
+		}
+		$this->assertNull( Tokens::validate_access( $pair['access_token'] ) );
+
+		$older = $this->grant( $this->author, 'Muse' );
+		$keep  = $this->grant( $this->author, 'Muse' );
+		$pair  = Tokens::issue_pair( $older, null );
+		$n     = Connections::disconnect_older( $keep, $this->author );
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( false );
+		$this->assertWPError( $n );
+		$this->assertNull( Tokens::validate_access( $pair['access_token'] ) );
+
+		// The control: with no fault the same disconnect succeeds, catching both grants whose revoke failed.
+		$this->assertSame( 2, Connections::disconnect_older( $keep, $this->author ) );
+		$this->assertFalse( self::live( $grant ) );
+		$this->assertFalse( self::live( $older ) );
+	}
+
+	/** A database fault answers with its own status, 500; a refusal stays 403. */
+	public function test_a_server_error_is_500_and_a_refusal_is_403(): void {
+		global $wpdb;
+		$grant = $this->grant( $this->author );
+		$break = static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at" ) ? 'SELECT * FROM aiwm_no_such_table_x' : $q;
+		add_filter( 'query', $break );
+		$wpdb->suppress_errors( true );
+		try {
+			$this->post_as( $this->author, 'handle_disconnect', array( 'grant_id' => (string) $grant ), 'aiwm_disconnect_' . $grant );
+			$this->fail( 'Expected the failure notice.' );
+		} catch ( WPDieException $e ) {
+			$this->assertSame( 500, $e->getCode() );
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( false );
+		}
+
+		$refusals = array(
+			'aiwm_forbidden'     => array( 'handle_features', array(), 'aiwm_features' ),
+			'aiwm_no_connection' => array( 'handle_disconnect', array( 'grant_id' => '999999' ), 'aiwm_disconnect_999999' ),
+		);
+		foreach ( $refusals as $code => list( $handler, $post, $nonce ) ) {
+			try {
+				$this->post_as( $this->author, $handler, $post, $nonce );
+				$this->fail( "Expected a refusal: {$code}." );
+			} catch ( WPDieException $e ) {
+				$this->assertSame( 403, $e->getCode(), $code );
+			}
+		}
+	}
+
 	public function test_disconnect_older_keeps_only_the_newest_of_that_app(): void {
 		$first  = $this->grant( $this->author, 'Muse' );
 		$second = $this->grant( $this->author, 'Muse' );
@@ -224,6 +286,42 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( esc_html( Server::url() ), $page, 'the How to connect line names the MCP URL' );
 		$this->assertStringContainsString( 'Your AI app writes drafts only. You review and publish them here in WordPress.', $page );
 		$this->assertStringNotContainsString( '<script', $page, 'no inline script on the page' );
+	}
+
+	/** A connection missing a tool it would get by connecting again says so, by label, escaped; an unchanged one does not. */
+	public function test_a_reconnect_hint_names_tools_that_need_a_new_connection(): void {
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'tools_file' => self::fixture( 'destructive.tools.json' ) ) ) ) );
+		$this->switch_feature( 'notes', true );
+		$client = Clients::register(
+			array(
+				'client_name'   => 'Example App',
+				'redirect_uris' => array( 'https://claude.ai/api/mcp/auth_callback' ),
+			)
+		)['client_id'];
+		$all    = Features::approvals( Features::listed() );
+		$change = static function ( string $name, array $field ) use ( $all ): array {
+			return array_map( static fn( $e ) => $name === $e['name'] ? array_merge( $e, $field ) : $e, $all );
+		};
+		$hint   = 'Some tools need you to connect again:';
+
+		// Approved while acme/remember was not destructive; it is now.
+		Tokens::create_grant( $client, $this->author, $change( 'acme/remember', array( 'destructive' => false ) ) );
+		$page = $this->page_as( $this->author );
+		$this->assertStringContainsString( $hint . ' Remember a &lt;note&gt;.', $page );
+		$this->assertStringNotContainsString( 'Remember a <note>', $page );
+		$this->assertSame( 1, substr_count( $page, $hint ) );
+
+		// Approved from another provider.
+		Tokens::create_grant( $client, $this->other, $change( 'ai-with-me/site-info', array( 'provider' => 'someone-else' ) ) );
+		$this->assertStringContainsString( $hint . ' ' . wp_get_ability( 'ai-with-me/site-info' )->get_label() . '.', $this->page_as( $this->other ) );
+
+		// The control: a connection whose approvals are all still served shows no hint.
+		Tokens::create_grant( $client, $this->admin, $all );
+		$this->assertSame( 2, substr_count( $this->page_as( $this->admin ), $hint ), 'the admin sees all three; only the first two hint' );
+
+		// A switched-off feature is not offered by reconnecting, so it never hints.
+		$this->switch_feature( 'notes', false );
+		$this->assertStringNotContainsString( $hint, $this->page_as( $this->author ), 'a switched-off feature' );
 	}
 
 	public function test_author_can_open_the_page(): void {

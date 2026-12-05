@@ -204,6 +204,11 @@ class PluginTest extends WP_UnitTestCase {
 		\AIWithMe\OAuth\OneTime::put( 'consent', 'r|1', array(), 600 );
 		\AIWithMe\OAuth\OneTime::put( 'code', 'c', array(), 60 );
 		update_option( \AIWithMe\Features::OPTION, array( 'notes' => true ) );
+		update_option( 'aiwm_update_floor', '1.2.0', false );
+		set_transient( 'aiwm_update_manifest', array( 'payload' => null ), 3600 );
+		set_transient( 'aiwm_schema_retry', 1, 3600 );
+		$user = self::factory()->user->create();
+		update_user_meta( $user, \AIWithMe\OAuth\Tokens::REVOKED_META, '1' );
 
 		define( 'WP_UNINSTALL_PLUGIN', 'ai-with-me/ai-with-me.php' );
 		require dirname( __DIR__, 2 ) . '/uninstall.php';
@@ -213,8 +218,12 @@ class PluginTest extends WP_UnitTestCase {
 		}
 		$this->assertFalse( get_option( 'aiwm_schema_version' ) );
 		$this->assertFalse( get_option( 'aiwm_features' ) );
+		$this->assertFalse( get_option( 'aiwm_update_floor' ) );
 		global $wpdb;
 		$this->assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\\_rl\\_%' OR option_name LIKE 'aiwm\\_consent\\_%' OR option_name LIKE 'aiwm\\_code\\_%' OR option_name LIKE '%transient%aiwm\\_cimd\\_%'" ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( '', get_user_meta( $user, \AIWithMe\OAuth\Tokens::REVOKED_META, true ), 'the per-user revocation time' );
+		// Nothing of ours is left under any name.
+		$this->assertSame( array(), $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\\_%' OR option_name LIKE '%transient%aiwm\\_%'" ) ); // phpcs:ignore WordPress.DB
 	}
 
 	/**

@@ -10,6 +10,7 @@
 
 namespace AIWithMe\Http;
 
+use AIWithMe\Plugin;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
@@ -31,6 +32,11 @@ final class SafeFetch {
 	/** IPv6 is an allowlist: global unicast 2000::/3, minus these. */
 	private const V6_PUBLIC     = '2000::/3';
 	private const NOT_PUBLIC_V6 = array( '2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20', '5f00::/16' );
+
+	/** The user-agent on every request the plugin makes. It names the plugin and never the site, unlike core's default. */
+	public static function user_agent(): string {
+		return 'AI-With-Me/' . Plugin::VERSION;
+	}
 
 	/** The pin option for one host, which is always on port 443. */
 	public static function resolve_option( string $host, string $ip ): array {
@@ -144,6 +150,7 @@ final class SafeFetch {
 				$url,
 				array(
 					'timeout'             => $timeout,
+					'user-agent'          => self::user_agent(),
 					'redirection'         => 0,
 					'limit_response_size' => $max_bytes + 1,
 					'headers'             => array( 'Accept-Encoding' => 'identity' ),

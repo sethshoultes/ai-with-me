@@ -11,11 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Reply {
 
-	/**
-	 * @param int                   $status  HTTP status.
-	 * @param array<string,string>  $headers Headers.
-	 * @param string                $body    Body.
-	 */
+	/** @param array<string,string> $headers Header name to value. */
 	public function __construct( public int $status, public array $headers, public string $body ) {}
 
 	public function send(): never {

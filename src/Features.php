@@ -11,6 +11,7 @@
  *             'label'      => 'Notes',
  *             'consent'    => 'Save and recall notes on this site.',
  *             'tools_file' => __DIR__ . '/tools/notes.tools.json',
+ *             'store'      => array( 'topics' => 'list' ), // optional, contract 2 or later; see Store\Stores
  *             'tools'      => array(
  *                 'acme/remember' => array( 'execute_callback' => ..., 'permission_callback' => ... ),
  *             ),
@@ -26,12 +27,17 @@
 
 namespace AIWithMe;
 
+use AIWithMe\Store\Stores;
+
 defined( 'ABSPATH' ) || exit;
 
 final class Features {
 
-	/** The contract version this core knows. Changed only by adding. */
-	public const CONTRACT = 1;
+	/** The contract version this core knows. Changed only by adding. 2 added the store (`store` in register()). */
+	public const CONTRACT = 2;
+
+	/** The first contract version whose features may declare a store. */
+	public const STORE_CONTRACT = 2;
 
 	public const ACTION = 'aiwm_register_features';
 
@@ -76,7 +82,7 @@ final class Features {
 			foreach ( $defaults as $feature ) {
 				self::add( $feature, true, self::core_provider() );
 			}
-			do_action( self::ACTION );
+			do_action( self::ACTION ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- aiwm_register_features.
 		} finally {
 			self::$open = false;
 		}
@@ -106,7 +112,6 @@ final class Features {
 	/**
 	 * Checks and stores a feature. Core-ness is this argument, set only by fire(), never state another caller can share.
 	 *
-	 * @param array<string,mixed> $feature The feature.
 	 * @param bool                $core    Whether it is one of core's default features.
 	 * @param array<string,string> $provider The providing plugin: basename, slug and name.
 	 */
@@ -176,15 +181,13 @@ final class Features {
 			// Only core's own features may start on.
 			'default_on'  => $core && ( $feature['default_on'] ?? true ),
 			'tools'       => $tools,
+			'store'       => $feature['store'] ?? null,
 		);
 		return true;
 	}
 
 	/**
 	 * The first thing wrong with a feature's fields, or null.
-	 *
-	 * @param array<string,mixed> $feature The feature.
-	 * @param mixed               $contract Its contract version.
 	 */
 	private static function invalid( array $feature, string $id, mixed $contract ): ?string {
 		if ( ! is_int( $contract ) || $contract < 1 ) {
@@ -197,6 +200,16 @@ final class Features {
 			if ( ! is_string( $feature[ $key ] ?? null ) || '' === trim( $feature[ $key ] ) ) {
 				/* translators: %s: a field name. */
 				return sprintf( __( 'it has no %s.', 'ai-with-me' ), $key );
+			}
+		}
+		if ( array_key_exists( 'store', $feature ) ) {
+			if ( $contract < self::STORE_CONTRACT ) {
+				/* translators: %d: contract version. */
+				return sprintf( __( 'a store needs contract version %d or later.', 'ai-with-me' ), self::STORE_CONTRACT );
+			}
+			$problem = Stores::problem( $feature['store'] );
+			if ( null !== $problem ) {
+				return $problem;
 			}
 		}
 		if ( isset( $feature['default_on'] ) && ! is_bool( $feature['default_on'] ) ) {
@@ -213,27 +226,24 @@ final class Features {
 		return null;
 	}
 
-	private static function refuse( string $message ): bool {
+	/** Records a refusal for the admin notice; also Stores' provider refusals. Always false. */
+	public static function refuse( string $message ): bool {
 		self::$problems[] = $message;
 		return false;
 	}
 
 	/** @return array{basename: string, slug: string, name: string} Core as a provider. */
 	private static function core_provider(): array {
-		return array(
-			'basename' => plugin_basename( Plugin::FILE ),
-			'slug'     => dirname( plugin_basename( Plugin::FILE ) ),
-			'name'     => self::CORE_NAME,
-		);
+		return self::provider( plugin_basename( Plugin::FILE ), dirname( plugin_basename( Plugin::FILE ) ), self::CORE_NAME );
 	}
 
 	/**
-	 * The active plugin whose file called register(): the first stack frame with a file outside core's own directory,
-	 * mapped to an active plugin or a must-use plugin. Null for anything else.
+	 * The active plugin whose file called register() or Stores::add_provider(): the first stack frame with a file
+	 * outside core's own directory, mapped to an active plugin or a must-use plugin. Null for anything else.
 	 *
 	 * @return array{basename: string, slug: string, name: string}|null
 	 */
-	private static function caller_plugin(): ?array {
+	public static function caller_plugin(): ?array {
 		$core = trailingslashit( wp_normalize_path( dirname( Plugin::FILE ) ) );
 		foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) as $frame ) { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace
 			$file = isset( $frame['file'] ) ? wp_normalize_path( $frame['file'] ) : null;
@@ -360,11 +370,18 @@ final class Features {
 		return isset( self::$registered[ $name ] ) && wp_has_ability( $name ) && wp_get_ability( $name ) === self::$registered[ $name ];
 	}
 
+	/** @return array<string,string>|null The store fields feature $id declared, or null for none. */
+	public static function store_fields( string $id ): ?array {
+		return self::$features[ $id ]['store'] ?? null;
+	}
+
 	/**
-	 * The switch's key in Features::OPTION: the provider's plugin basename and the feature id, so a different plugin
-	 * registering the same id later does not inherit the switch. Null for an unknown feature.
+	 * The switch's key in Features::OPTION, and the store's scope: the provider's plugin basename and the feature id, so
+	 * a different plugin registering the same id later inherits neither the switch nor the records. Null for an unknown
+	 * feature.
 	 */
 	public static function switch_key( string $id ): ?string {
+		wp_get_abilities(); // As in listed(): a request such as admin-ajax can need a feature before anything else ran the registry.
 		return isset( self::$features[ $id ] ) ? self::$features[ $id ]['provider'] . '|' . $id : null;
 	}
 

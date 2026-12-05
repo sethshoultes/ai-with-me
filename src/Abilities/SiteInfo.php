@@ -19,7 +19,7 @@ final class SiteInfo {
 	/** @return array<string,mixed> */
 	public static function execute(): array {
 		$user = wp_get_current_user();
-		return array(
+		$info = array(
 			'name'        => wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
 			'description' => wp_specialchars_decode( get_bloginfo( 'description' ), ENT_QUOTES ),
 			'url'         => home_url( '/' ),
@@ -41,6 +41,8 @@ final class SiteInfo {
 			),
 			'plugin'      => self::plugin(),
 		);
+		// A term list that could not be read is left out, so it never reads as a site with no terms.
+		return array_filter( $info, static fn( $value ) => null !== $value );
 	}
 
 	/**
@@ -60,12 +62,12 @@ final class SiteInfo {
 	/**
 	 * @param string              $taxonomy Taxonomy name.
 	 * @param array<string,mixed> $args     Extra get_terms arguments.
-	 * @return list<array{id:int,name:string,slug:string,count:int}>
+	 * @return list<array{id:int,name:string,slug:string,count:int}>|null Null when the terms could not be read.
 	 */
-	private static function terms( string $taxonomy, array $args ): array {
+	private static function terms( string $taxonomy, array $args ): ?array {
 		$terms = get_terms( array_merge( array( 'taxonomy' => $taxonomy ), $args ) );
 		if ( ! is_array( $terms ) ) {
-			return array();
+			return null;
 		}
 		return array_values(
 			array_map(

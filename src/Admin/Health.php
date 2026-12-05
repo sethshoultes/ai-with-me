@@ -51,7 +51,6 @@ final class Health {
 		return $tests;
 	}
 
-	/** @return array<string,mixed> */
 	public static function authorization_header(): array {
 		$id       = 'aiwm_authorization_header';
 		$response = wp_remote_post(
@@ -93,7 +92,6 @@ final class Health {
 		return self::unchecked( $id, sprintf( __( 'The connection address answered with HTTP %d.', 'ai-with-me' ), $code ) );
 	}
 
-	/** @return array<string,mixed> */
 	public static function discovery(): array {
 		$id     = 'aiwm_discovery';
 		$issuer = (string) Metadata::relative( (string) wp_parse_url( Metadata::issuer(), PHP_URL_PATH ) );
@@ -134,22 +132,16 @@ final class Health {
 		);
 	}
 
-	/**
-	 * Loopback request arguments: no cookies, no redirects, a short timeout.
-	 *
-	 * @param array<string,mixed> $more Extra arguments.
-	 * @return array<string,mixed>
-	 */
+	/** Loopback request arguments: no cookies, no redirects, a short timeout. */
 	private static function args( array $more ): array {
 		return $more + array(
 			'timeout'     => 10,
 			'redirection' => 0,
 			'cookies'     => array(),
-			'sslverify'   => apply_filters( 'https_local_ssl_verify', false ),
+			'sslverify'   => apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's filter.
 		);
 	}
 
-	/** @return array<string,mixed> */
 	private static function unchecked( string $id, string $why ): array {
 		return self::result(
 			$id,
@@ -163,11 +155,7 @@ final class Health {
 		);
 	}
 
-	/**
-	 * A Site Health result. $description is HTML, already escaped.
-	 *
-	 * @return array<string,mixed>
-	 */
+	/** A Site Health result. $description is HTML, already escaped. */
 	private static function result( string $id, string $status, string $label, string $description ): array {
 		return array(
 			'label'       => $label,

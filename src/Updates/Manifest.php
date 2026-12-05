@@ -21,11 +21,10 @@ final class Manifest {
 	 * slug, version, package and zip hash. Every format is checked before sodium is called, so it never throws.
 	 * There is no expiry: replays are stopped by Checker::latest()'s version checks.
 	 *
-	 * @param string               $json        The manifest document.
 	 * @param array<string,string> $public_keys Key id to public key, 64 lowercase hex.
 	 * @return array<string,mixed>|WP_Error The payload.
 	 */
-	public static function verify( string $json, array $public_keys ): array|WP_Error {
+	public static function verify( string $json, array $public_keys, string $slug = self::SLUG ): array|WP_Error {
 		$doc = json_decode( $json, true );
 		if ( ! is_array( $doc ) || ! is_string( $doc['payload'] ?? null ) || ! is_string( $doc['key_id'] ?? null )
 			|| ! is_string( $doc['signature'] ?? null ) || 1 !== preg_match( '/^[0-9a-f]{128}$/D', $doc['signature'] ) ) {
@@ -63,7 +62,7 @@ final class Manifest {
 				return self::refused( 'bad_manifest' );
 			}
 		}
-		if ( self::SLUG !== $payload['slug'] ) {
+		if ( $slug !== $payload['slug'] ) {
 			return self::refused( 'wrong_slug' );
 		}
 		if ( ! self::is_our_package( $payload['package'] ) ) {
@@ -76,7 +75,7 @@ final class Manifest {
 	}
 
 	/** An https URL on ai-with-me.com under /updates/, with no credentials, other port or dot segments. */
-	private static function is_our_package( string $url ): bool {
+	public static function is_our_package( string $url ): bool {
 		$parts = wp_parse_url( $url );
 		return is_array( $parts )
 			&& 'https' === ( $parts['scheme'] ?? null )

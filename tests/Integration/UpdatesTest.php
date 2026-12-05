@@ -12,6 +12,12 @@ class UpdatesTest extends WP_UnitTestCase {
 
 	private const INSTALLED = '1.0.0';
 
+	private const ADDON     = 'aiwm-addon';
+	private const ADDON_URL = 'https://ai-with-me.com/updates/aiwm-addon.json';
+
+	/** @var array<string,Checker> The registered checkers before the test. */
+	private array $checkers_before = array();
+
 	private string $secret = '';
 
 	private string $public = '';
@@ -43,10 +49,12 @@ class UpdatesTest extends WP_UnitTestCase {
 		$this->fetches   = 0;
 		$this->requested = array();
 		$this->manifest  = new WP_Error( 'fetch_failed', 'down' );
+		$this->checkers_before = $this->checkers( array( 'ai-with-me' => $this->checker ) );
 		$this->set_fetcher(
 			function ( string $url, int $max, int $timeout ) {
 				++$this->fetches;
-				$this->assertSame( array( Checker::MANIFEST_URL, 65536, 5 ), array( $url, $max, $timeout ) );
+				$this->assertContains( $url, array( Checker::MANIFEST_URL, self::ADDON_URL ) );
+				$this->assertSame( array( 65536, 5 ), array( $max, $timeout ) );
 				return is_wp_error( $this->manifest ) ? $this->manifest : array(
 					'body' => $this->manifest,
 					'type' => 'application/json',
@@ -76,14 +84,36 @@ class UpdatesTest extends WP_UnitTestCase {
 		);
 	}
 
+	/** A real "<slug>/<slug>.php" in the plugins directory, as register_for() requires; removed in tear_down. */
+	private function addon_file(): string {
+		$file = WP_PLUGIN_DIR . '/' . self::ADDON . '/' . self::ADDON . '.php';
+		wp_mkdir_p( dirname( $file ) );
+		file_put_contents( $file, "<?php\n/**\n * Plugin Name: Add-on\n * Version: " . self::INSTALLED . "\n */\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$this->files[] = $file;
+		return $file;
+	}
+
 	public function tear_down(): void {
 		$this->set_fetcher( null );
+		$this->checkers( $this->checkers_before );
 		foreach ( $this->files as $file ) {
 			if ( is_file( $file ) ) {
 				unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 			}
 		}
+		if ( is_dir( WP_PLUGIN_DIR . '/' . self::ADDON ) ) {
+			rmdir( WP_PLUGIN_DIR . '/' . self::ADDON ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		}
 		parent::tear_down();
+	}
+
+	/** Replaces the registered checkers; returns the ones before. */
+	private function checkers( array $checkers ): array {
+		$p = new ReflectionProperty( Checker::class, 'checkers' );
+		$p->setAccessible( true );
+		$before = $p->getValue();
+		$p->setValue( null, $checkers );
+		return $before;
 	}
 
 	private function set_fetcher( ?Closure $fetch ): void {
@@ -114,17 +144,18 @@ class UpdatesTest extends WP_UnitTestCase {
 			)
 		);
 		delete_transient( Checker::CACHE );
+		delete_transient( Checker::CACHE . '_' . self::ADDON );
 		return $payload;
 	}
 
-	/** Zip bytes of the stub plugin whose header says $version. */
-	private function stub_zip( string $version ): string {
+	/** Zip bytes of the stub plugin whose header says $version, in the folder $slug. */
+	private function stub_zip( string $version, string $slug = 'ai-with-me' ): string {
 		$file          = wp_tempnam( 'aiwm-stub' );
 		$this->files[] = $file;
 		$zip           = new ZipArchive();
 		$zip->open( $file, ZipArchive::OVERWRITE );
 		$template = (string) file_get_contents( dirname( __DIR__ ) . '/fixtures/stub-plugin/ai-with-me.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
-		$zip->addFromString( 'ai-with-me/ai-with-me.php', str_replace( '{{version}}', $version, $template ) );
+		$zip->addFromString( "$slug/$slug.php", str_replace( '{{version}}', $version, $template ) );
 		$zip->close();
 		return (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 	}
@@ -134,7 +165,7 @@ class UpdatesTest extends WP_UnitTestCase {
 	}
 
 	private function download( string $package ) {
-		$got = $this->checker->verify_download( false, $package, new WP_Upgrader(), $this->ours() );
+		$got = Checker::download( false, $package, new WP_Upgrader(), $this->ours() );
 		if ( is_string( $got ) ) {
 			$this->files[] = $got;
 		}
@@ -265,12 +296,12 @@ class UpdatesTest extends WP_UnitTestCase {
 
 	public function test_other_plugins_downloads_are_left_alone(): void {
 		$this->serve( '1.2.0' );
-		$got = $this->checker->verify_download( 'reply', 'https://downloads.wordpress.org/plugin/other.2.0.zip', new WP_Upgrader(), array( 'plugin' => 'other/other.php' ) );
+		$got = Checker::download( 'reply', 'https://downloads.wordpress.org/plugin/other.2.0.zip', new WP_Upgrader(), array( 'plugin' => 'other/other.php' ) );
 
 		$this->assertSame( 'reply', $got );
 		$this->assertSame( 0, $this->fetches );
 		$this->assertSame( array(), $this->requested );
-		$this->assertFalse( $this->checker->verify_download( false, 'x', new WP_Upgrader(), array( 'theme' => 'twentytwentyfive' ) ) );
+		$this->assertFalse( Checker::download( false, 'x', new WP_Upgrader(), array( 'theme' => 'twentytwentyfive' ) ) );
 	}
 
 	public function test_our_plugin_download_is_refused_when_manifest_is_unavailable(): void {
@@ -291,7 +322,7 @@ class UpdatesTest extends WP_UnitTestCase {
 
 	/** What an install sends: `wp plugin install ai-with-me --force` names no plugin. */
 	private function install( $package ) {
-		$got = $this->checker->verify_download(
+		$got = Checker::download(
 			false,
 			$package,
 			new WP_Upgrader(),
@@ -332,9 +363,108 @@ class UpdatesTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_package_that_is_not_a_string_is_left_alone(): void {
-		$this->assertSame( 'reply', $this->checker->verify_download( 'reply', null, new WP_Upgrader(), array( 'plugin' => 'other/other.php' ) ) );
-		$this->assertSame( 'reply', $this->checker->verify_download( 'reply', null, new WP_Upgrader(), $this->ours() ) );
+		$this->assertSame( 'reply', Checker::download( 'reply', null, new WP_Upgrader(), array( 'plugin' => 'other/other.php' ) ) );
+		$this->assertSame( 'reply', Checker::download( 'reply', null, new WP_Upgrader(), $this->ours() ) );
 		$this->assertSame( 0, $this->fetches );
 		$this->assertSame( array(), $this->requested );
+	}
+
+	public function test_an_add_on_registers_only_for_a_manifest_under_our_updates_path(): void {
+		foreach ( array(
+			'https://evil.example/updates/x.json',
+			'http://ai-with-me.com/updates/x.json',
+			'https://ai-with-me.com/other/x.json',
+			'https://ai-with-me.com/updates/../x.json',
+		) as $url ) {
+			$this->assertFalse( Checker::register_for( $this->addon_file(), self::ADDON, $url ), $url );
+		}
+		$this->assertFalse( Checker::register_for( Plugin::FILE, 'ai-with-me', Checker::MANIFEST_URL ), 'core\'s slug is taken' );
+		$this->assertFalse( Checker::register_for( Plugin::FILE, 'mem', self::ADDON_URL ), 'core\'s file under another slug' );
+		$this->assertFalse( Checker::register_for( '', 'zz', self::ADDON_URL ), 'no file' );
+		$this->assertFalse( Checker::register_for( $this->addon_file(), 'Bad Slug', self::ADDON_URL ) );
+		$this->assertTrue( Checker::register_for( $this->addon_file(), self::ADDON, self::ADDON_URL ) );
+		$this->assertFalse( Checker::register_for( $this->addon_file(), self::ADDON, self::ADDON_URL ), 'once per slug' );
+	}
+
+	public function test_an_add_on_package_is_verified_by_the_add_on_under_its_own_keys(): void {
+		$file  = $this->addon_file();
+		$addon = new Checker( array( 'k1' => $this->public ), self::ADDON_URL, self::INSTALLED, $file, self::ADDON );
+		$this->checkers( array( 'ai-with-me' => $this->checker, self::ADDON => $addon ) );
+		$this->zip = $this->stub_zip( '1.2.0', self::ADDON );
+		$payload   = $this->serve(
+			'1.2.0',
+			array(
+				'slug'    => self::ADDON,
+				'package' => 'https://ai-with-me.com/updates/' . self::ADDON . '-1.2.0.zip',
+				'sha256'  => hash( 'sha256', $this->zip ),
+			)
+		);
+		$this->assertIsString( $this->install( $payload['package'] ), 'an install names no plugin: the add-on whose manifest names it verifies it' );
+		$this->assertSame( '1.2.0', get_option( Checker::FLOOR . '_' . self::ADDON ) );
+		$this->assertFalse( get_option( Checker::FLOOR ), 'core\'s floor is its own' );
+		$this->assertNull( $this->checker->latest(), 'core refuses a manifest naming another slug' );
+		$named = Checker::download( false, 'https://ai-with-me.com/updates/ai-with-me-1.2.0.zip', new WP_Upgrader(), array( 'plugin' => plugin_basename( $file ) ) );
+		$this->assertSame( 'download_package_mismatch', $named->get_error_code(), 'named, it is the add-on\'s checker that answers' );
+	}
+
+	public function test_a_download_naming_a_plugin_is_answered_by_that_plugins_checker_only(): void {
+		$file  = $this->addon_file();
+		$addon = new Checker( array( 'k1' => $this->public ), self::ADDON_URL, self::INSTALLED, $file, self::ADDON );
+		$this->checkers( array( 'ai-with-me' => $this->checker, self::ADDON => $addon ) );
+		$this->zip = $this->stub_zip( '1.2.0' );
+		$core      = $this->serve( '1.2.0', array( 'sha256' => hash( 'sha256', $this->zip ) ) );
+		// Core's verified package, named as the add-on's: the add-on's checker answers, and it has no such update.
+		$got = Checker::download( false, $core['package'], new WP_Upgrader(), array( 'plugin' => plugin_basename( $file ) ) );
+		$this->assertWPError( $got );
+		$this->assertSame( 'update_unavailable', $got->get_error_code() );
+		$this->assertSame( array(), $this->requested );
+	}
+
+	public function test_no_outbound_request_carries_the_site_address(): void {
+		$sent = array();
+		$spy  = function ( $pre, $args, $url ) use ( &$sent ) {
+			$sent[ $url ] = $args;
+			return $pre;
+		};
+		add_filter( 'pre_http_request', $spy, 1, 3 );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		// IP literals need no DNS; each goes through the real caller and on to the HTTP layer.
+		$manifest = 'https://93.184.216.34/updates/ai-with-me.json';
+		$image    = 'https://93.184.216.34/x.png';
+		$client   = 'https://93.184.216.34/client.json';
+
+		$this->set_fetcher( null );
+		( new Checker( array( 'k1' => $this->public ), $manifest, self::INSTALLED ) )->latest();
+		\AIWithMe\Abilities\Media::add( array( 'url' => $image ) );
+		\AIWithMe\OAuth\Cimd::resolve( $client );
+
+		$this->set_fetcher(
+			fn() => array(
+				'body' => $this->manifest,
+				'type' => 'application/json',
+			)
+		);
+		$this->zip = $this->stub_zip( '1.2.0' );
+		$payload   = $this->serve( '1.2.0', array( 'sha256' => hash( 'sha256', $this->zip ) ) );
+		$filters   = has_filter( 'http_request_args' );
+		$this->assertIsString( $this->download( $payload['package'] ) );
+		$this->assertSame( $filters, has_filter( 'http_request_args' ), 'the user-agent filter is gone after a download' );
+		$down = static fn() => new WP_Error( 'http_request_failed', 'down' );
+		add_filter( 'pre_http_request', $down, 20 );
+		$this->assertWPError( $this->download( $payload['package'] ) );
+		remove_filter( 'pre_http_request', $down, 20 );
+		$this->assertSame( $filters, has_filter( 'http_request_args' ), 'and after a failed one' );
+		remove_filter( 'pre_http_request', $spy, 1 );
+
+		$this->assertSame( array( $manifest, $image, $client, $payload['package'] ), array_keys( $sent ) );
+		$site = array( home_url(), (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		foreach ( $sent as $url => $args ) {
+			$this->assertSame( 'AI-With-Me/' . Plugin::VERSION, $args['user-agent'], $url );
+			foreach ( array_merge( array( $args['user-agent'] ), array_map( 'strval', (array) $args['headers'] ) ) as $value ) {
+				foreach ( $site as $needle ) {
+					$this->assertStringNotContainsString( $needle, $value, $url );
+				}
+			}
+		}
 	}
 }

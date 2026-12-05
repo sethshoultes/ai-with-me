@@ -26,12 +26,7 @@ final class Clients {
 	private const MAX_REDIRECT_LEN = 2000;
 	public const MAX_NAME          = 100;
 
-	/**
-	 * Registers a client.
-	 *
-	 * @param array<string,mixed> $body The registration request.
-	 * @return array<string,mixed>|WP_Error The registration response.
-	 */
+	/** Registers a client and returns the registration response. */
 	public static function register( array $body ): array|WP_Error {
 		list( $max, $window ) = RateLimit::LIMITS['register'];
 		if ( RateLimit::record( 'register', RateLimit::bucket( RateLimit::client_ip() ), $window ) > $max ) {
@@ -158,7 +153,6 @@ final class Clients {
 	/**
 	 * Every entry a string that passes the allowlist, with at least one, or null.
 	 *
-	 * @param mixed $uris Raw value.
 	 * @return string[]|null
 	 */
 	public static function redirect_uris( $uris ): ?array {
@@ -176,8 +170,6 @@ final class Clients {
 	/**
 	 * A display name: plain text without bidi or invisible characters, which could make it read as another app's name,
 	 * at most 100 characters. Empty when nothing is left.
-	 *
-	 * @param mixed $name Raw value.
 	 */
 	public static function name( $name ): string {
 		if ( ! is_string( $name ) ) {
@@ -197,11 +189,7 @@ final class Clients {
 		return is_array( $uris ) ? array_values( array_filter( $uris, static fn( $u ) => is_string( $u ) && Redirects::is_allowed( $u ) ) ) : array();
 	}
 
-	/**
-	 * The client row as returned by find.
-	 *
-	 * @param array<string,mixed> $row Database row.
-	 */
+	/** The client row as returned by find. */
 	public static function shape( array $row ): array {
 		return array(
 			'client_id'     => (string) $row['client_id'],
@@ -221,8 +209,6 @@ final class Clients {
 	/**
 	 * The requested values we honour, or all we honour when none was asked for or none asked for is honoured.
 	 *
-	 * @param array<string,mixed> $body     Request.
-	 * @param string              $field    Field name.
 	 * @param string[]            $honoured What we support.
 	 * @return string[]|null Null when the field is not a list of strings.
 	 */

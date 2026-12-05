@@ -47,8 +47,8 @@ final class NoCache {
 
 	private static function flag(): void {
 		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
-			define( 'DONOTCACHEPAGE', true );
+			define( 'DONOTCACHEPAGE', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- page caches read this name.
 		}
-		do_action( 'litespeed_control_set_nocache', 'ai-with-me' );
+		do_action( 'litespeed_control_set_nocache', 'ai-with-me' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- LiteSpeed Cache's hook.
 	}
 }

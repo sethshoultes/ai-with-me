@@ -1,8 +1,8 @@
 <?php
 /**
- * Signs a release manifest for ai-with-me.com.
+ * Signs a release manifest for ai-with-me.com, for core or one of our add-ons (--slug, default ai-with-me).
  *
- * Usage: php bin/sign-release.php --key-id k1|k2 <zip> <version> <changelog-file>
+ * Usage: php bin/sign-release.php --key-id k1|k2 [--slug <slug>] <zip> <version> <changelog-file>
  *
  * Reads the Ed25519 secret key (128 hex, the 64-byte secret) from AIWM_SIGNING_KEY, refuses a key whose
  * public half is not Checker::PUBLIC_KEYS[<key-id>], and prints the manifest JSON. It never prints the key.
@@ -30,8 +30,16 @@ function aiwm_sign_fail( string $reason ): never {
 }
 
 $aiwm_args = array_slice( $argv, 1 );
+$aiwm_slug = Manifest::SLUG;
+if ( 7 === count( $aiwm_args ) && '--slug' === $aiwm_args[2] ) {
+	$aiwm_slug = $aiwm_args[3];
+	array_splice( $aiwm_args, 2, 2 );
+}
 if ( 5 !== count( $aiwm_args ) || '--key-id' !== $aiwm_args[0] ) {
-	aiwm_sign_fail( 'usage: php bin/sign-release.php --key-id k1|k2 <zip> <version> <changelog-file>' );
+	aiwm_sign_fail( 'usage: php bin/sign-release.php --key-id k1|k2 [--slug <slug>] <zip> <version> <changelog-file>' );
+}
+if ( 1 !== preg_match( '/^[a-z0-9-]+$/D', $aiwm_slug ) ) {
+	aiwm_sign_fail( 'the slug must be lowercase letters, digits and hyphens' );
 }
 list( , $aiwm_key_id, $aiwm_zip, $aiwm_version, $aiwm_changelog ) = $aiwm_args;
 if ( ! isset( Checker::PUBLIC_KEYS[ $aiwm_key_id ] ) ) {
@@ -52,7 +60,7 @@ if ( ! hash_equals( Checker::PUBLIC_KEYS[ $aiwm_key_id ], bin2hex( sodium_crypto
 if ( 1 !== preg_match( '/^\d+\.\d+\.\d+$/D', $aiwm_version ) ) {
 	aiwm_sign_fail( 'the version must be x.y.z' );
 }
-$aiwm_main = Manifest::SLUG . '/' . Manifest::SLUG . '.php';
+$aiwm_main = $aiwm_slug . '/' . $aiwm_slug . '.php';
 if ( Checker::zip_header( $aiwm_zip, $aiwm_main, 'Version' ) !== $aiwm_version ) {
 	aiwm_sign_fail( "the zip's $aiwm_main Version header is not $aiwm_version" );
 }
@@ -63,13 +71,13 @@ if ( false === $aiwm_notes ) {
 
 $aiwm_payload   = (string) json_encode( // phpcs:ignore WordPress.WP.AlternativeFunctions
 	array(
-		'slug'         => Manifest::SLUG,
+		'slug'         => $aiwm_slug,
 		'version'      => $aiwm_version,
-		'package'      => 'https://' . Manifest::HOST . '/updates/' . Manifest::SLUG . "-$aiwm_version.zip",
+		'package'      => 'https://' . Manifest::HOST . '/updates/' . $aiwm_slug . "-$aiwm_version.zip",
 		'sha256'       => (string) hash_file( 'sha256', $aiwm_zip ),
 		'requires'     => (string) Checker::zip_header( $aiwm_zip, $aiwm_main, 'Requires at least' ),
 		'requires_php' => (string) Checker::zip_header( $aiwm_zip, $aiwm_main, 'Requires PHP' ),
-		'tested'       => (string) Checker::zip_header( $aiwm_zip, Manifest::SLUG . '/readme.txt', 'Tested up to' ),
+		'tested'       => (string) Checker::zip_header( $aiwm_zip, $aiwm_slug . '/readme.txt', 'Tested up to' ),
 		'released'     => gmdate( 'Y-m-d\TH:i:s\Z' ),
 		'changelog'    => trim( $aiwm_notes ),
 	),

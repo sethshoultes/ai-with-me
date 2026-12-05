@@ -36,10 +36,6 @@ final class QuietErrorHandler implements McpErrorHandlerInterface {
 	/**
 	 * Writes one fixed line for an internal fault; drops everything else. $message and $context are never written,
 	 * as they can carry what the request sent.
-	 *
-	 * @param string              $message The adapter's message.
-	 * @param array<string,mixed> $context Its context.
-	 * @param string              $type    Its level.
 	 */
 	public function log( string $message, array $context = array(), string $type = 'error' ): void {
 		unset( $type );

@@ -59,12 +59,14 @@ final class Connections {
 			$key           = $g->user_id . '|' . $g->client_name;
 			$count[ $key ] = ( $count[ $key ] ?? 0 ) + 1;
 		}
-		$rows = array();
-		$seen = array();
+		$rows   = array();
+		$seen   = array();
+		$listed = array_column( Features::approvals( Features::listed() ), 'name' );
 		foreach ( $grants as $g ) {
 			$key          = $g->user_id . '|' . $g->client_name;
 			$user         = get_userdata( (int) $g->user_id );
 			$approved     = json_decode( (string) $g->abilities, true );
+			$served       = is_array( $approved ) ? Features::served_names( $approved ) : array();
 			$rows[]       = array(
 				'grant_id'  => (int) $g->id,
 				'user_id'   => (int) $g->user_id,
@@ -72,7 +74,9 @@ final class Connections {
 				'user'      => $user ? (string) $user->display_name : '',
 				'connected' => (string) $g->created_at,
 				'last_used' => null === $g->last_used ? null : (string) $g->last_used,
-				'abilities' => is_array( $approved ) ? Features::served_names( $approved ) : array(),
+				'abilities' => $served,
+				// Listed now but not served: a new tool, a moved one, another provider, or one turned destructive.
+				'reconnect' => array_values( array_diff( $listed, $served ) ),
 				'older'     => isset( $seen[ $key ] ) ? 0 : $count[ $key ] - 1,
 			);
 			$seen[ $key ] = true;
@@ -90,13 +94,13 @@ final class Connections {
 		if ( is_wp_error( $grant ) ) {
 			return $grant;
 		}
-		Tokens::revoke_grant( $grant_id );
-		return true;
+		return Tokens::revoke_grant( $grant_id ) ? true : Tokens::revoke_failed();
 	}
 
 	/**
 	 * Revokes the grant owner's live grants that are older than this one and carry exactly the same app name, keeping
-	 * this one. Only older ones, so a connection made after the page was shown is never caught. Returns how many.
+	 * this one. Only older ones, so a connection made after the page was shown is never caught. Returns how many, or a
+	 * server_error when any of them could not be revoked (the rest are still tried).
 	 */
 	public static function disconnect_older( int $grant_id, int $viewer_id ): int|WP_Error {
 		$grant = self::allowed( $grant_id, $viewer_id );
@@ -107,14 +111,15 @@ final class Connections {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$older = $wpdb->get_results( $wpdb->prepare( 'SELECT id, client_name FROM %i WHERE user_id = %d AND id < %d AND revoked_at IS NULL', self::table(), $grant->user_id, $grant_id ) );
 		$n     = 0;
+		$ok    = true;
 		foreach ( $older as $g ) {
 			// Compared in PHP: the column's collation would match names that differ only in case.
 			if ( $g->client_name === $grant->client_name ) {
-				Tokens::revoke_grant( (int) $g->id );
+				$ok = Tokens::revoke_grant( (int) $g->id ) && $ok;
 				++$n;
 			}
 		}
-		return $n;
+		return $ok ? $n : Tokens::revoke_failed();
 	}
 
 	/** On admin_post_aiwm_disconnect. */
@@ -185,16 +190,23 @@ final class Connections {
 			esc_html__( 'Last used', 'ai-with-me' ),
 			esc_html__( 'Can use', 'ai-with-me' )
 		);
+		$label = static fn( $name ) => wp_has_ability( $name ) ? wp_get_ability( $name )->get_label() : $name;
 		foreach ( $rows as $row ) {
-			$labels = array_map( static fn( $name ) => wp_has_ability( $name ) ? wp_get_ability( $name )->get_label() : $name, $row['abilities'] );
+			$labels = array_map( $label, $row['abilities'] );
 			printf(
-				'<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>',
+				'<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s',
 				esc_html( $row['app'] ),
 				esc_html( $row['user'] ),
 				esc_html( self::when( $row['connected'] ) ),
 				esc_html( null === $row['last_used'] ? __( 'Never', 'ai-with-me' ) : self::when( $row['last_used'] ) ),
 				esc_html( array() === $labels ? __( 'Nothing switched on', 'ai-with-me' ) : implode( ', ', $labels ) )
 			);
+			if ( array() !== $row['reconnect'] ) {
+				/* translators: %s: tool names, separated by commas. */
+				$hint = sprintf( __( 'Some tools need you to connect again: %s.', 'ai-with-me' ), implode( ', ', array_map( $label, $row['reconnect'] ) ) );
+				printf( '<p class="description">%s</p>', esc_html( $hint ) );
+			}
+			echo '</td><td>';
 			self::button( 'aiwm_disconnect', $row['grant_id'], __( 'Disconnect', 'ai-with-me' ) );
 			if ( $row['older'] > 0 ) {
 				/* translators: %d: how many older connections. */
@@ -264,17 +276,19 @@ final class Connections {
 	}
 
 	/**
-	 * Back to the page after an action, or a 403 that says why.
+	 * Back to the page after an action, or an error page that says why: the error's own status (500 for a server
+	 * error), else 403.
 	 *
 	 * @param true|int|WP_Error $result The action's result; an int is a count.
 	 */
 	private static function finish( bool|int|WP_Error $result, string $done ): void {
 		if ( is_wp_error( $result ) ) {
+			$data = $result->get_error_data();
 			wp_die(
 				esc_html( $result->get_error_message() ),
 				'',
 				array(
-					'response'  => 403,
+					'response'  => is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 403,
 					'back_link' => true,
 				)
 			);

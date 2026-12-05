@@ -31,6 +31,38 @@ class ReadAbilitiesTest extends WP_UnitTestCase {
 		$this->assertSame( home_url( '/' ), $info['url'] );
 	}
 
+	public function test_term_lists_that_cannot_be_read_are_left_out_not_empty(): void {
+		$this->user( 'editor' );
+		$post = self::factory()->post->create();
+		$fail = static fn() => new WP_Error( 'db', 'down' );
+		add_filter( 'get_terms', $fail );
+		$info = wp_get_ability( 'ai-with-me/site-info' )->execute( array() );
+		remove_filter( 'get_terms', $fail );
+		// Only the post's own lookups fail: its categories by id and its tags by name.
+		$fail_post = static fn( $terms, $ids, $taxonomies, $args ) => in_array( $args['fields'] ?? '', array( 'ids', 'names' ), true ) ? new WP_Error( 'db', 'down' ) : $terms;
+		add_filter( 'wp_get_object_terms', $fail_post, 10, 4 );
+		$got = wp_get_ability( 'ai-with-me/get-post' )->execute( array( 'post_id' => $post ) );
+		remove_filter( 'wp_get_object_terms', $fail_post, 10 );
+
+		$this->assertNotWPError( $info );
+		$this->assertArrayNotHasKey( 'categories', $info );
+		$this->assertArrayNotHasKey( 'tags', $info );
+		$this->assertNotWPError( $got );
+		$this->assertArrayNotHasKey( 'categories', $got );
+		$this->assertArrayNotHasKey( 'tags', $got );
+	}
+
+	public function test_a_site_and_post_with_no_tags_still_answer_an_empty_list(): void {
+		$this->user( 'editor' );
+		$post = self::factory()->post->create();
+		$info = wp_get_ability( 'ai-with-me/site-info' )->execute( array() );
+		$got  = wp_get_ability( 'ai-with-me/get-post' )->execute( array( 'post_id' => $post ) );
+
+		$this->assertSame( array(), $info['tags'] );
+		$this->assertSame( array(), $got['tags'] );
+		$this->assertSame( array( (int) get_option( 'default_category' ) ), $got['categories'] );
+	}
+
 	public function test_site_info_reports_version_contract_and_switched_on_features(): void {
 		$this->user( 'editor' );
 		$info = wp_get_ability( 'ai-with-me/site-info' )->execute( array() );

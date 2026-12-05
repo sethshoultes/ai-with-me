@@ -132,6 +132,7 @@ final class Posts {
 		$preview   = in_array( $p->post_status, array( 'draft', 'pending' ), true ) ? get_preview_post_link( $p ) : null;
 		$thumb     = get_post_thumbnail_id( $p );
 		$tags      = wp_get_post_tags( $p->ID, array( 'fields' => 'names' ) );
+		$cats      = wp_get_post_categories( $p->ID );
 		$out       = array(
 			'id'                 => (int) $p->ID,
 			'title'              => wp_specialchars_decode( get_the_title( $p ), ENT_QUOTES ),
@@ -145,11 +146,17 @@ final class Posts {
 			'edit_link'          => get_edit_post_link( $p->ID, 'raw' ),
 			'preview_link'       => $preview ? $preview : null,
 			'author'             => (string) get_the_author_meta( 'display_name', (int) $p->post_author ),
-			'categories'         => array_map( 'intval', wp_get_post_categories( $p->ID ) ),
-			'tags'               => is_array( $tags ) ? array_values( array_map( 'strval', $tags ) ) : array(),
+			'categories'         => is_array( $cats ) ? array_values( array_map( 'intval', $cats ) ) : null,
+			'tags'               => is_array( $tags ) ? array_values( array_map( 'strval', $tags ) ) : null,
 			'featured_image'     => $thumb ? (int) $thumb : null,
 			'password_protected' => $protected,
 		);
+		// A term list that could not be read is left out, so it never reads as a post with no terms.
+		foreach ( array( 'categories', 'tags' ) as $key ) {
+			if ( null === $out[ $key ] ) {
+				unset( $out[ $key ] );
+			}
+		}
 		if ( $with_content ) {
 			$visible        = ! $protected || current_user_can( 'edit_post', $p->ID );
 			$out['content'] = $visible ? $p->post_content : '';

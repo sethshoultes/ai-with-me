@@ -36,7 +36,6 @@ final class Metadata {
 		return rest_url( Plugin::REST_NS . '/oauth-protected-resource' );
 	}
 
-	/** @return array<string,mixed> */
 	public static function authorization_server(): array {
 		return array(
 			'issuer'                                     => self::issuer(),
@@ -59,8 +58,6 @@ final class Metadata {
 	/**
 	 * The authorization server document plus the fields OpenID discovery parsers require (the MCP TypeScript SDK
 	 * throws on a document without them).
-	 *
-	 * @return array<string,mixed>
 	 */
 	public static function openid_configuration(): array {
 		return self::authorization_server() + array(
@@ -76,7 +73,6 @@ final class Metadata {
 		return rest_url( Plugin::REST_NS . '/jwks' );
 	}
 
-	/** @return array<string,mixed> */
 	public static function protected_resource(): array {
 		return array(
 			'resource'                 => self::resource_url(),
@@ -137,11 +133,7 @@ final class Metadata {
 		return null !== wp_parse_url( rest_url( Plugin::REST_NS ), PHP_URL_QUERY );
 	}
 
-	/**
-	 * A path with the home path taken off the front and no trailing slash, or null when it is outside the home path.
-	 *
-	 * @param string $path URL path.
-	 */
+	/** A path with the home path taken off the front and no trailing slash, or null when it is outside the home path. */
 	public static function relative( string $path ): ?string {
 		$home = untrailingslashit( (string) wp_parse_url( home_url(), PHP_URL_PATH ) );
 		$path = untrailingslashit( $path );

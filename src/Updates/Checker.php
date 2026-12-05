@@ -40,6 +40,10 @@ final class Checker {
 	private const CACHE_OK    = 12 * HOUR_IN_SECONDS;
 	private const CACHE_ERROR = HOUR_IN_SECONDS;
 	private const URL         = 'https://ai-with-me.com';
+	private const PACKAGES    = 'https://ai-with-me.com/updates/';
+
+	/** @var array<string,self> Slug => checker, one per plugin updated from ai-with-me.com, core first. */
+	private static array $checkers = array();
 
 	/**
 	 * Replaces the fetch in tests only, since SafeFetch cannot pin a request that never leaves the machine.
@@ -50,50 +54,75 @@ final class Checker {
 
 	/**
 	 * @param array<string,string> $public_keys       Key id to public key, 64 lowercase hex.
-	 * @param string               $manifest_url      Where the manifest is fetched from.
-	 * @param string               $installed_version The running version.
 	 */
-	public function __construct(
-		private array $public_keys,
-		private string $manifest_url,
-		private string $installed_version
-	) {}
+	public function __construct( private array $public_keys, private string $manifest_url, private string $installed_version, private string $file = Plugin::FILE, private string $slug = Manifest::SLUG ) {}
 
 	public static function register(): void {
-		$checker = new self( self::PUBLIC_KEYS, self::MANIFEST_URL, Plugin::VERSION );
-		add_filter( 'pre_set_site_transient_update_plugins', array( $checker, 'inject' ) );
-		add_filter( 'plugins_api', array( $checker, 'info' ), 10, 3 );
-		add_filter( 'upgrader_pre_download', array( $checker, 'verify_download' ), 10, 4 );
+		add_filter( 'pre_set_site_transient_update_plugins', static fn( $t ) => array_reduce( self::$checkers, static fn( $t, $c ) => $c->inject( $t ), $t ) );
+		add_filter( 'plugins_api', static fn( $r, $a, $g ) => array_reduce( self::$checkers, static fn( $r, $c ) => $c->info( $r, $a, $g ), $r ), 10, 3 );
+		add_filter( 'upgrader_pre_download', array( self::class, 'download' ), 10, 4 );
+		self::$checkers[ Manifest::SLUG ] = new self( self::PUBLIC_KEYS, self::MANIFEST_URL, Plugin::VERSION );
+	}
+
+	/**
+	 * An add-on updated the same way, called on plugins_loaded: $file must be "$slug/$slug.php", and its manifest under
+	 * ai-with-me.com/updates/, signed by core's keys. False if not.
+	 */
+	public static function register_for( string $file, string $slug, string $manifest_url ): bool {
+		if ( isset( self::$checkers[ $slug ] ) || 1 !== preg_match( '/^[a-z0-9-]+$/D', $slug ) || "$slug/$slug.php" !== plugin_basename( $file ) || ! Manifest::is_our_package( $manifest_url ) ) {
+			return false;
+		}
+		self::$checkers[ $slug ] = new self( self::PUBLIC_KEYS, $manifest_url, (string) get_file_data( $file, array( 'v' => 'Version' ) )['v'], $file, $slug );
+		return true;
+	}
+
+	/**
+	 * On upgrader_pre_download: only the checker of the plugin hook_extra names, if it names one; else, for a package on
+	 * ai-with-me.com in any scheme or case (an install sends no 'plugin' key), the one whose verified manifest names it.
+	 * Any other package there is refused, so nothing from our host installs unverified.
+	 */
+	public static function download( mixed $reply, mixed $package, mixed $upgrader, mixed $hook_extra = array() ): mixed {
+		$ours  = is_string( $package ) && self::on_our_host( $package );
+		$named = array_filter( self::$checkers, static fn( $c ) => is_array( $hook_extra ) && plugin_basename( $c->file ) === ( $hook_extra['plugin'] ?? '' ) );
+		foreach ( array() !== $named ? $named : ( $ours ? self::$checkers : array() ) as $c ) {
+			if ( array() !== $named || ( $c->latest()['package'] ?? null ) === $package ) {
+				return $c->verify_download( $reply, $package, $upgrader, $hook_extra );
+			}
+		}
+		return $ours ? self::refused( 'update_unavailable', __( 'No verified update is available for that package.', 'ai-with-me' ) ) : $reply;
+	}
+
+	/** This plugin's transient or option name: core keeps its original names. */
+	private function key( string $name ): string {
+		return Manifest::SLUG === $this->slug ? $name : $name . '_' . $this->slug;
 	}
 
 	/**
 	 * The verified payload when it is newer than the installed version and not below the highest version
 	 * ever verified here, else null. A good answer is cached for 12 hours, a failure for one.
-	 *
-	 * @return array<string,mixed>|null
 	 */
 	public function latest(): ?array {
-		$cached = get_transient( self::CACHE );
+		$cached = get_transient( $this->key( self::CACHE ) );
 		if ( is_array( $cached ) && array_key_exists( 'payload', $cached ) ) {
 			$payload = $cached['payload'];
 		} else {
 			$got     = null === self::$fetch
 				? SafeFetch::get( $this->manifest_url, self::MAX_BYTES, self::TIMEOUT )
 				: ( self::$fetch )( $this->manifest_url, self::MAX_BYTES, self::TIMEOUT );
-			$payload = is_wp_error( $got ) ? $got : Manifest::verify( $got['body'], $this->public_keys );
+			$payload = is_wp_error( $got ) ? $got : Manifest::verify( $got['body'], $this->public_keys, $this->slug );
 			if ( is_wp_error( $payload ) ) {
-				set_transient( self::CACHE, array( 'payload' => null ), self::CACHE_ERROR );
+				set_transient( $this->key( self::CACHE ), array( 'payload' => null ), self::CACHE_ERROR );
 				return null;
 			}
-			set_transient( self::CACHE, array( 'payload' => $payload ), self::CACHE_OK );
+			set_transient( $this->key( self::CACHE ), array( 'payload' => $payload ), self::CACHE_OK );
 			// The floor only rises, so a replayed older manifest is never offered again.
-			if ( version_compare( $payload['version'], (string) get_option( self::FLOOR, '0' ), '>' ) ) {
-				update_option( self::FLOOR, $payload['version'], false );
+			if ( version_compare( $payload['version'], (string) get_option( $this->key( self::FLOOR ), '0' ), '>' ) ) {
+				update_option( $this->key( self::FLOOR ), $payload['version'], false );
 			}
 		}
 		if ( ! is_array( $payload )
 			|| ! version_compare( $payload['version'], $this->installed_version, '>' )
-			|| ! version_compare( $payload['version'], (string) get_option( self::FLOOR, '0' ), '>=' ) ) {
+			|| ! version_compare( $payload['version'], (string) get_option( $this->key( self::FLOOR ), '0' ), '>=' ) ) {
 			return null;
 		}
 		return $payload;
@@ -104,13 +133,12 @@ final class Checker {
 	 * the verified update or records none. Only an entry written here can name our file.
 	 *
 	 * @param mixed $transient The update_plugins value.
-	 * @return mixed
 	 */
 	public function inject( mixed $transient ): mixed {
 		if ( ! is_object( $transient ) ) {
 			return $transient;
 		}
-		$file      = plugin_basename( Plugin::FILE );
+		$file      = plugin_basename( $this->file );
 		$response  = isset( $transient->response ) && is_array( $transient->response ) ? $transient->response : array();
 		$no_update = isset( $transient->no_update ) && is_array( $transient->no_update ) ? $transient->no_update : array();
 		unset( $response[ $file ], $no_update[ $file ] );
@@ -118,7 +146,7 @@ final class Checker {
 		$payload = $this->latest();
 		if ( null !== $payload ) {
 			$response[ $file ] = (object) array(
-				'slug'         => Manifest::SLUG,
+				'slug'         => $this->slug,
 				'plugin'       => $file,
 				'new_version'  => $payload['version'],
 				'package'      => $payload['package'],
@@ -129,7 +157,7 @@ final class Checker {
 			);
 		} else {
 			$no_update[ $file ] = (object) array(
-				'slug'        => Manifest::SLUG,
+				'slug'        => $this->slug,
 				'plugin'      => $file,
 				'new_version' => $this->installed_version,
 				'package'     => '',
@@ -146,19 +174,20 @@ final class Checker {
 	 * wordpress.org. Anything else is left as it came.
 	 *
 	 * @param mixed  $res    The answer so far.
-	 * @param string $action The plugins_api action.
-	 * @param mixed  $args   Its arguments.
-	 * @return mixed
 	 */
 	public function info( mixed $res, string $action, mixed $args ): mixed {
-		if ( 'plugin_information' !== $action || ! is_object( $args ) || Manifest::SLUG !== ( $args->slug ?? null ) ) {
+		if ( 'plugin_information' !== $action || ! is_object( $args ) || ( $args->slug ?? null ) !== $this->slug ) {
 			return $res;
 		}
+		if ( ! function_exists( 'get_plugin_data' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+		$local   = get_plugin_data( $this->file, false, false );
 		$payload = $this->latest();
 		if ( null !== $payload ) {
 			return (object) array(
-				'name'          => 'AI With Me',
-				'slug'          => Manifest::SLUG,
+				'name'          => $local['Name'],
+				'slug'          => $this->slug,
 				'version'       => $payload['version'],
 				'requires'      => (string) ( $payload['requires'] ?? '' ),
 				'requires_php'  => (string) ( $payload['requires_php'] ?? '' ),
@@ -169,13 +198,9 @@ final class Checker {
 				'sections'      => array( 'changelog' => wpautop( esc_html( (string) ( $payload['changelog'] ?? '' ) ) ) ),
 			);
 		}
-		if ( ! function_exists( 'get_plugin_data' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/plugin.php';
-		}
-		$local = get_plugin_data( Plugin::FILE, false, false );
 		return (object) array(
 			'name'         => $local['Name'],
-			'slug'         => Manifest::SLUG,
+			'slug'         => $this->slug,
 			'version'      => $local['Version'],
 			'requires'     => $local['RequiresWP'],
 			'requires_php' => $local['RequiresPHP'],
@@ -185,46 +210,45 @@ final class Checker {
 	}
 
 	/**
-	 * On upgrader_pre_download: for our plugin, downloads the package the verified manifest names and returns
-	 * the file once its hash and its own Version header match. Ours is hook_extra['plugin'] naming our file, or
-	 * any package on ai-with-me.com, whatever its scheme, case or path: an install
-	 * (`wp plugin install ai-with-me --force`) sends no 'plugin' key. Fails closed; a mismatch also forgets the cached manifest, so the next check fetches
-	 * it again.
-	 *
-	 * @param mixed  $reply      The download so far.
-	 * @param mixed  $package    The package URL; another plugin's may be null.
-	 * @param mixed  $upgrader   The upgrader.
-	 * @param mixed  $hook_extra Extra arguments; 'plugin' names the plugin being upgraded.
-	 * @return mixed
+	 * For a download download() gave this plugin: fetches the package the verified manifest names and returns the file
+	 * once its hash and its own Version header match. Fails closed; a mismatch also forgets the cached manifest.
 	 */
 	public function verify_download( mixed $reply, mixed $package, mixed $upgrader, mixed $hook_extra = array() ): mixed {
 		if ( ! is_string( $package ) ) {
 			return $reply;
 		}
-		$named = is_array( $hook_extra ) && plugin_basename( Plugin::FILE ) === ( $hook_extra['plugin'] ?? '' );
-		if ( ! $named && ! self::on_our_host( $package ) ) {
-			return $reply;
-		}
 		$payload = $this->latest();
 		if ( null === $payload ) {
-			return self::refused( 'update_unavailable', __( 'No verified update is available for AI With Me.', 'ai-with-me' ) );
+			return self::refused( 'update_unavailable', __( 'No verified update is available for this plugin.', 'ai-with-me' ) );
 		}
 		if ( $package !== $payload['package'] ) {
-			delete_transient( self::CACHE );
+			delete_transient( $this->key( self::CACHE ) );
 			return self::refused( 'download_package_mismatch', __( 'The update package is not the one the signed manifest names.', 'ai-with-me' ) );
 		}
 
 		if ( ! function_exists( 'download_url' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/file.php';
 		}
-		$file = download_url( $package, 60 );
+		// download_url takes no user-agent, so core's default, which names the site, is replaced for this one request.
+		$agent = static function ( $args, $url ) {
+			if ( is_string( $url ) && str_starts_with( $url, self::PACKAGES ) ) {
+				$args['user-agent'] = SafeFetch::user_agent();
+			}
+			return $args;
+		};
+		add_filter( 'http_request_args', $agent, PHP_INT_MAX, 2 );
+		try {
+			$file = download_url( $package, 60 );
+		} finally {
+			remove_filter( 'http_request_args', $agent, PHP_INT_MAX );
+		}
 		if ( is_wp_error( $file ) ) {
 			return $file;
 		}
 		if ( ! hash_equals( $payload['sha256'], (string) hash_file( 'sha256', $file ) ) ) {
 			return $this->reject( $file, 'download_hash_mismatch', __( 'The update package does not match the signed hash.', 'ai-with-me' ) );
 		}
-		$version = self::zip_version( $file );
+		$version = $this->zip_version( $file );
 		if ( $version !== $payload['version'] || ! version_compare( $version, $this->installed_version, '>' ) ) {
 			return $this->reject( $file, 'download_version_mismatch', __( 'The update package is not the signed version.', 'ai-with-me' ) );
 		}
@@ -240,12 +264,12 @@ final class Checker {
 	/** Removes a refused download and forgets the manifest that offered it. */
 	private function reject( string $file, string $code, string $message ): WP_Error {
 		wp_delete_file( $file );
-		delete_transient( self::CACHE );
+		delete_transient( $this->key( self::CACHE ) );
 		return self::refused( $code, $message );
 	}
 
-	private static function zip_version( string $file ): ?string {
-		return self::zip_header( $file, Manifest::SLUG . '/' . Manifest::SLUG . '.php', 'Version' );
+	private function zip_version( string $file ): ?string {
+		return self::zip_header( $file, $this->slug . '/' . $this->slug . '.php', 'Version' );
 	}
 
 	/**
