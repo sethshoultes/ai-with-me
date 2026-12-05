@@ -55,14 +55,14 @@ final class TablesStore implements Provider {
 	 */
 	private static function read( string $sql ): array|WP_Error {
 		global $wpdb;
-		$n = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- every caller passes prepare() output.
+		$n = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every caller passes prepare() output.
 		return self::fault() ?? ( false === $n || ! is_array( $wpdb->last_result ) ? self::error() : $wpdb->last_result );
 	}
 
 	/** Runs a write; false from wpdb is a fault even when last_error is empty. */
 	private static function run( string $sql ): int|WP_Error {
 		global $wpdb;
-		$n = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- every caller passes prepare() output.
+		$n = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every caller passes prepare() output.
 		return self::fault() ?? ( false === $n ? self::error() : (int) $n );
 	}
 
