@@ -1,0 +1,165 @@
+<?php
+/**
+ * Plugin bootstrap.
+ *
+ * @package AIWithMe
+ */
+
+namespace AIWithMe;
+
+use AIWithMe\Abilities\Media;
+use AIWithMe\Abilities\Posts;
+use AIWithMe\Abilities\SiteInfo;
+use AIWithMe\Abilities\Terms;
+use AIWithMe\Abilities\Write;
+use AIWithMe\Http\NoCache;
+use AIWithMe\OAuth\Clients;
+use AIWithMe\OAuth\Consent;
+use AIWithMe\OAuth\Metadata;
+use AIWithMe\OAuth\RateLimit;
+use AIWithMe\OAuth\Routes;
+use AIWithMe\OAuth\Tokens;
+
+defined( 'ABSPATH' ) || exit;
+
+final class Plugin {
+
+	public const SLUG    = 'ai-with-me';
+	public const REST_NS = 'ai-with-me/v1';
+	public const PREFIX  = 'aiwm_';
+	public const VERSION = '0.1.0';
+	public const FILE    = AIWM_FILE;
+
+	/** The daily cleanup hook. */
+	public const DAILY = 'aiwm_daily';
+
+	/** The only place that adds hooks. */
+	public static function boot(): void {
+		register_activation_hook( self::FILE, array( self::class, 'activate' ) );
+		register_deactivation_hook( self::FILE, array( self::class, 'deactivate' ) );
+		if ( is_multisite() ) {
+			add_action( 'admin_notices', array( self::class, 'multisite_notice' ) );
+			add_action( 'network_admin_notices', array( self::class, 'multisite_notice' ) );
+			return;
+		}
+		add_action( 'plugins_loaded', array( Schema::class, 'maybe_upgrade' ) );
+		add_action( 'admin_notices', array( Features::class, 'notice' ) );
+		// Every feature registers before the first category does, however early the registry is first touched.
+		add_action( 'wp_abilities_api_categories_init', array( Features::class, 'fire' ), PHP_INT_MIN );
+		add_action( 'wp_abilities_api_categories_init', array( Features::class, 'register_categories' ) );
+		add_action( 'wp_abilities_api_init', array( Features::class, 'register_abilities' ) );
+		add_action( 'parse_request', array( Metadata::class, 'serve_root' ), 0 );
+		add_action( 'parse_request', array( Consent::class, 'serve' ), 1 );
+		add_action( 'rest_api_init', array( Routes::class, 'register' ) );
+		NoCache::register();
+		add_filter( 'debug_information', array( RateLimit::class, 'debug_information' ) );
+		add_action( 'deleted_user', array( Tokens::class, 'revoke_user' ) );
+		add_action( self::DAILY, array( self::class, 'daily' ) );
+		add_action( 'init', array( self::class, 'schedule' ) );
+	}
+
+	/** The shipped tools file, which defines every default feature's tools. */
+	public static function tools_file_path(): string {
+		return dirname( self::FILE ) . '/tools/ai-with-me.tools.json';
+	}
+
+	/**
+	 * Core's default features, registered through the same contract an add-on uses.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function default_features(): array {
+		$can  = array(
+			'permission_callback' => static fn() => current_user_can( 'edit_posts' ),
+		);
+		$base = array(
+			'contract'   => Features::CONTRACT,
+			'tools_file' => self::tools_file_path(),
+		);
+		return array(
+			$base + array(
+				'id'      => 'read',
+				'label'   => __( 'Read', 'ai-with-me' ),
+				'consent' => __( 'Read your posts, categories and tags, and the site\'s name and settings.', 'ai-with-me' ),
+				'tools'   => array(
+					SiteInfo::NAME   => array( 'execute_callback' => array( SiteInfo::class, 'execute' ) ) + $can,
+					Posts::LIST_NAME => array( 'execute_callback' => array( Posts::class, 'list' ) ) + $can,
+					Posts::GET_NAME  => array( 'execute_callback' => array( Posts::class, 'get' ) ) + $can,
+				),
+			),
+			$base + array(
+				'id'      => 'drafts',
+				'label'   => __( 'Drafts', 'ai-with-me' ),
+				'consent' => __( 'Write new draft posts and change drafts that are not live yet.', 'ai-with-me' ),
+				'tools'   => array(
+					Write::CREATE_NAME => array( 'execute_callback' => array( Write::class, 'create' ) ) + $can,
+					Write::UPDATE_NAME => array( 'execute_callback' => array( Write::class, 'update' ) ) + $can,
+				),
+			),
+			$base + array(
+				'id'      => 'images',
+				'label'   => __( 'Images', 'ai-with-me' ),
+				'consent' => __( 'Add images to your Media Library and set a draft\'s featured image.', 'ai-with-me' ),
+				'tools'   => array(
+					Media::NAME => array(
+						'execute_callback'    => array( Media::class, 'add' ),
+						'permission_callback' => array( Media::class, 'may' ),
+					),
+				),
+			),
+			$base + array(
+				'id'      => 'terms',
+				'label'   => __( 'Categories and tags', 'ai-with-me' ),
+				'consent' => __( 'Set the categories and tags of drafts.', 'ai-with-me' ),
+				'tools'   => array(
+					Terms::NAME => array( 'execute_callback' => array( Terms::class, 'set' ) ) + $can,
+				),
+			),
+		);
+	}
+
+	/**
+	 * Activation. Multisite is refused outright, network-wide or per site.
+	 *
+	 * @param bool $network_wide Whether this is a network activation.
+	 */
+	public static function activate( bool $network_wide ): void {
+		if ( $network_wide || is_multisite() ) {
+			deactivate_plugins( plugin_basename( self::FILE ), true, $network_wide );
+			wp_die( esc_html( self::multisite_message() ) );
+		}
+		Schema::install();
+		self::schedule();
+	}
+
+	/** On activation and init: schedules aiwm_daily when it is missing, so an in-place update or a lost cron array heals. */
+	public static function schedule(): void {
+		if ( false === wp_next_scheduled( self::DAILY ) ) {
+			wp_schedule_event( time(), 'daily', self::DAILY );
+		}
+	}
+
+	public static function deactivate(): void {
+		wp_clear_scheduled_hook( self::DAILY );
+	}
+
+	/** The daily cleanup: expired tokens, clients that never got a grant, ended rate-limit windows. */
+	public static function daily(): void {
+		Tokens::purge_expired();
+		Clients::prune();
+		RateLimit::purge();
+	}
+
+	/** Admin notice for a plugin that got activated on multisite some other way. */
+	public static function multisite_notice(): void {
+		if ( ! is_multisite() ) {
+			return;
+		}
+		deactivate_plugins( plugin_basename( self::FILE ), true );
+		printf( '<div class="notice notice-error"><p>%s</p></div>', esc_html( self::multisite_message() ) );
+	}
+
+	private static function multisite_message(): string {
+		return __( 'AI With Me does not support WordPress multisite and has been deactivated.', 'ai-with-me' );
+	}
+}

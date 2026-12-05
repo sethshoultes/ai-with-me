@@ -1,0 +1,21 @@
+<?php
+/**
+ * Removes the plugin's tables and options.
+ *
+ * @package AIWithMe
+ */
+
+defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
+
+global $wpdb;
+
+foreach ( array( 'tokens', 'grants', 'clients' ) as $aiwm_table ) {
+	$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}aiwm_{$aiwm_table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+}
+delete_option( 'aiwm_schema_version' );
+delete_option( 'aiwm_features' ); // The feature switches.
+// Rate-limit counters, pending consent requests and authorization codes, and cached client metadata documents
+// (transients and their timeouts).
+foreach ( array( 'aiwm_rl_', 'aiwm_consent_', 'aiwm_code_', '_transient_aiwm_', '_transient_timeout_aiwm_' ) as $aiwm_prefix ) {
+	$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( $aiwm_prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+}

@@ -1,0 +1,1 @@
+{"version":1,"features":["read"],"tools":[{"name":"acme/look","feature":"read","label":"Look","description":"D","input_schema":{"type":"object","additionalProperties":false,"properties":{}},"output_schema":{"type":"object","additionalProperties":false,"properties":{}},"annotations":{"readonly":true,"destructive":false,"idempotent":true}}]}
