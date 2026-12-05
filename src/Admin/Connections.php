@@ -10,6 +10,7 @@
 
 namespace AIWithMe\Admin;
 
+use AIWithMe\Abilities\Publish;
 use AIWithMe\Features;
 use AIWithMe\Mcp\Server;
 use AIWithMe\OAuth\Tokens;
@@ -27,6 +28,9 @@ final class Connections {
 		add_action( 'admin_post_aiwm_disconnect', array( self::class, 'handle_disconnect' ) );
 		add_action( 'admin_post_aiwm_disconnect_older', array( self::class, 'handle_disconnect_older' ) );
 		add_action( 'admin_post_aiwm_features', array( self::class, 'handle_features' ) );
+		add_action( 'admin_post_aiwm_publish_on', array( self::class, 'handle_publish_on' ) );
+		add_action( 'admin_post_aiwm_publish_off', array( self::class, 'handle_publish_off' ) );
+		add_action( 'admin_post_aiwm_publish_undo', array( self::class, 'handle_undo' ) );
 	}
 
 	public static function add_page(): void {
@@ -48,7 +52,7 @@ final class Connections {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$grants = $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT id, user_id, client_name, abilities, created_at, last_used FROM %i WHERE revoked_at IS NULL AND (%d = 1 OR user_id = %d) ORDER BY id DESC',
+				'SELECT id, user_id, client_name, abilities, created_at, last_used, publish_on FROM %i WHERE revoked_at IS NULL AND (%d = 1 OR user_id = %d) ORDER BY id DESC',
 				self::table(),
 				(int) $all,
 				$viewer_id
@@ -74,9 +78,11 @@ final class Connections {
 				'user'      => $user ? (string) $user->display_name : '',
 				'connected' => (string) $g->created_at,
 				'last_used' => null === $g->last_used ? null : (string) $g->last_used,
-				'abilities' => $served,
+				'abilities' => Features::for_grant( $served, $g->publish_on ),
 				// Listed now but not served: a new tool, a moved one, another provider, or one turned destructive.
-				'reconnect' => array_values( array_diff( $listed, $served ) ),
+				// Publishing has its own line, so it is not named here.
+				'reconnect' => array_values( array_diff( $listed, $served, Features::publish_tools() ) ),
+				'publish'   => null !== $g->publish_on ? 'on' : ( array_intersect( Features::publish_tools(), $served ) ? 'off' : 'reconnect' ),
 				'older'     => isset( $seen[ $key ] ) ? 0 : $count[ $key ] - 1,
 			);
 			$seen[ $key ] = true;
@@ -126,7 +132,10 @@ final class Connections {
 	public static function handle_disconnect(): void {
 		$id = self::posted_grant();
 		check_admin_referer( 'aiwm_disconnect_' . $id );
-		self::finish( self::disconnect( $id, get_current_user_id() ), 'disconnected' );
+		$grant = self::allowed( $id, get_current_user_id() );
+		$n     = is_wp_error( $grant ) ? 0 : Publish::scheduled_count( $id, (int) $grant->user_id ); // Counted before it goes.
+		$r     = self::disconnect( $id, get_current_user_id() );
+		self::finish( true === $r ? $n : $r, 'disconnected' );
 	}
 
 	/** On admin_post_aiwm_disconnect_older. */
@@ -150,7 +159,58 @@ final class Connections {
 			$switches[ Features::switch_key( $f['id'] ) ] = isset( $ticked[ $f['id'] ] );
 		}
 		update_option( Features::OPTION, $switches );
+		if ( ! Features::is_on( 'publish' ) ) {
+			global $wpdb;
+			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET publish_on = NULL', self::table() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		}
 		self::finish( true, 'features' );
+	}
+
+	/**
+	 * Switches publishing on or off for one connection. Only its own person switches it on, and only while the feature
+	 * is on site-wide, they may publish posts and the connection approved publishing when it connected. An
+	 * administrator may switch anyone's off. Returns, on switching off, how many posts it still has scheduled.
+	 */
+	public static function set_publish( int $grant_id, int $viewer_id, bool $on ): int|WP_Error {
+		$grant = self::allowed( $grant_id, $viewer_id );
+		if ( is_wp_error( $grant ) ) {
+			return $grant;
+		}
+		if ( $on && ( (int) $grant->user_id !== $viewer_id || ! Features::is_on( 'publish' ) || ! user_can( $viewer_id, 'publish_posts' )
+			|| 'off' !== ( array_column( self::rows( $viewer_id ), 'publish', 'grant_id' )[ $grant_id ] ?? null ) ) ) {
+			return new WP_Error( 'aiwm_forbidden', __( 'Publishing cannot be switched on for this connection.', 'ai-with-me' ) );
+		}
+		global $wpdb;
+		$sql = $on
+			? $wpdb->prepare( 'UPDATE %i SET publish_on = %s WHERE id = %d AND user_id = %d AND revoked_at IS NULL', self::table(), gmdate( 'Y-m-d H:i:s' ), $grant_id, $grant->user_id )
+			: $wpdb->prepare( 'UPDATE %i SET publish_on = NULL WHERE id = %d AND user_id = %d', self::table(), $grant_id, $grant->user_id ); // A real NULL: null through %s would store a zero date.
+		$ok  = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- prepared just above.
+		if ( false === $ok ) {
+			return new WP_Error( 'aiwm_server_error', __( 'AI With Me: internal error: publishing could not be switched.', 'ai-with-me' ), array( 'status' => 500 ) );
+		}
+		return $on ? 0 : Publish::scheduled_count( $grant_id, (int) $grant->user_id );
+	}
+
+	/** On admin_post_aiwm_publish_on. */
+	public static function handle_publish_on(): void {
+		$id = self::posted_grant();
+		check_admin_referer( 'aiwm_publish_on_' . $id );
+		$r = self::set_publish( $id, get_current_user_id(), true );
+		self::finish( is_wp_error( $r ) ? $r : true, 'publish_on' );
+	}
+
+	/** On admin_post_aiwm_publish_off. */
+	public static function handle_publish_off(): void {
+		$id = self::posted_grant();
+		check_admin_referer( 'aiwm_publish_off_' . $id );
+		self::finish( self::set_publish( $id, get_current_user_id(), false ), 'publish_off' );
+	}
+
+	/** On admin_post_aiwm_publish_undo. */
+	public static function handle_undo(): void {
+		$id = self::posted_grant();
+		check_admin_referer( 'aiwm_publish_undo_' . $id );
+		self::finish( Publish::undo( $id, get_current_user_id() ), 'undone' );
 	}
 
 	/** The page. */
@@ -161,7 +221,7 @@ final class Connections {
 		}
 		echo '<div class="wrap"><h1>' . esc_html__( 'AI connections', 'ai-with-me' ) . '</h1>';
 		self::notice();
-		echo '<p>' . esc_html__( 'Your AI app writes drafts only. You review and publish them here in WordPress.', 'ai-with-me' ) . '</p>';
+		echo '<p>' . esc_html__( 'Your AI app writes drafts by default. It publishes only when you switch publishing on for it below.', 'ai-with-me' ) . '</p>';
 		printf(
 			'<h2>%s</h2><p>%s <code>%s</code></p>',
 			esc_html__( 'How to connect', 'ai-with-me' ),
@@ -169,6 +229,7 @@ final class Connections {
 			esc_html( Server::url() )
 		);
 		self::table_of( self::rows( $viewer ) );
+		Publish::render_record( $viewer );
 		if ( current_user_can( 'manage_options' ) ) {
 			self::features_form();
 		}
@@ -207,6 +268,7 @@ final class Connections {
 				printf( '<p class="description">%s</p>', esc_html( $hint ) );
 			}
 			echo '</td><td>';
+			self::publish_switch( $row );
 			self::button( 'aiwm_disconnect', $row['grant_id'], __( 'Disconnect', 'ai-with-me' ) );
 			if ( $row['older'] > 0 ) {
 				/* translators: %d: how many older connections. */
@@ -217,7 +279,22 @@ final class Connections {
 		echo '</tbody></table>';
 	}
 
-	private static function button( string $action, int $grant_id, string $label ): void {
+	/** The publish switch: shown while the feature is on and the connection's person may publish. */
+	private static function publish_switch( array $row ): void {
+		if ( ! Features::is_on( 'publish' ) || ! user_can( $row['user_id'], 'publish_posts' ) ) {
+			return;
+		}
+		if ( 'on' === $row['publish'] ) {
+			self::button( 'aiwm_publish_off', $row['grant_id'], __( 'Stop publishing', 'ai-with-me' ) );
+		} elseif ( get_current_user_id() === $row['user_id'] && 'off' === $row['publish'] ) {
+			self::button( 'aiwm_publish_on', $row['grant_id'], __( 'Let it publish', 'ai-with-me' ) );
+		} elseif ( get_current_user_id() === $row['user_id'] ) {
+			printf( '<p class="description">%s</p>', esc_html__( 'Connect this app again to use publishing.', 'ai-with-me' ) );
+		}
+	}
+
+	/** A one-button form for an admin-post action on one id, with its nonce. */
+	public static function button( string $action, int $grant_id, string $label ): void {
 		printf(
 			'<form method="post" action="%s" style="display:inline"><input type="hidden" name="action" value="%s"><input type="hidden" name="grant_id" value="%d">',
 			esc_url( admin_url( 'admin-post.php' ) ),
@@ -269,10 +346,21 @@ final class Connections {
 			/* translators: %d: how many connections. */
 			'older'        => sprintf( _n( 'Disconnected %d older connection.', 'Disconnected %d older connections.', $n, 'ai-with-me' ), $n ),
 			'features'     => __( 'Features saved.', 'ai-with-me' ),
+			'publish_on'   => __( 'Publishing is on for that app.', 'ai-with-me' ),
+			/* translators: %d: how many posts. */
+			'publish_off'  => __( 'Publishing is off for that app.', 'ai-with-me' ),
+			'undone'       => __( 'Undone.', 'ai-with-me' ),
 		);
-		if ( isset( $messages[ $done ] ) ) {
-			printf( '<div class="notice notice-success"><p>%s</p></div>', esc_html( $messages[ $done ] ) );
+		if ( ! isset( $messages[ $done ] ) ) {
+			return;
 		}
+		$scheduled = '';
+		if ( $n > 0 && in_array( $done, array( 'disconnected', 'publish_off' ), true ) ) {
+			/* translators: %d: how many posts. */
+			$text      = sprintf( _n( '%d post it scheduled is still set to go live.', '%d posts it scheduled are still set to go live.', $n, 'ai-with-me' ), $n );
+			$scheduled = sprintf( ' %s <a href="#aiwm-publishes">%s</a>', esc_html( $text ), esc_html__( 'Undo them below.', 'ai-with-me' ) );
+		}
+		printf( '<div class="notice notice-success"><p>%s%s</p></div>', esc_html( $messages[ $done ] ), $scheduled ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped above.
 	}
 
 	/**

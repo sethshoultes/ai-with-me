@@ -113,7 +113,7 @@ final class Tokens {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				"SELECT g.id, g.user_id, g.client_id, g.client_name, g.abilities FROM %i t JOIN %i g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = 'access' AND t.revoked = 0 AND t.expires_at > %s AND g.revoked_at IS NULL",
+				"SELECT g.id, g.user_id, g.client_id, g.client_name, g.abilities, g.publish_on FROM %i t JOIN %i g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = 'access' AND t.revoked = 0 AND t.expires_at > %s AND g.revoked_at IS NULL",
 				self::tokens(),
 				self::grants(),
 				hash( 'sha256', $token ),
@@ -133,7 +133,7 @@ final class Tokens {
 			'user_id'     => (int) $row->user_id,
 			'client_id'   => (string) $row->client_id,
 			'client_name' => (string) $row->client_name,
-			'abilities'   => is_array( $abilities ) ? Features::served_names( $abilities ) : array(),
+			'abilities'   => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), $row->publish_on ),
 		);
 	}
 

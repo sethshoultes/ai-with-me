@@ -381,7 +381,7 @@ class TokensTest extends WP_UnitTestCase {
 	}
 
 	public function test_wrong_secret_is_invalid_client_and_counted_per_client_and_ip(): void {
-		$c = $this->confidential();
+		$c           = $this->confidential();
 		list( $max ) = RateLimit::LIMITS['secret_fail'];
 		for ( $i = 0; $i < $max; $i++ ) {
 			$p = $this->exchange( $c['client_id'], array( 'client_secret' => 'wrong' ) );
@@ -406,8 +406,8 @@ class TokensTest extends WP_UnitTestCase {
 	}
 
 	public function test_right_secret_works_after_another_client_hit_the_limit_from_same_ip(): void {
-		$a = $this->confidential();
-		$b = $this->confidential();
+		$a           = $this->confidential();
+		$b           = $this->confidential();
 		list( $max ) = RateLimit::LIMITS['secret_fail'];
 		for ( $i = 0; $i <= $max; $i++ ) {
 			$this->exchange( $a['client_id'], array( 'client_secret' => 'wrong' ) );
@@ -912,8 +912,26 @@ class TokensTest extends WP_UnitTestCase {
 		}
 
 		// The control: an unknown token is still 200, and the retry revokes.
-		$this->assertSame( 200, $this->post( '/revoke', array( 'client_id' => $this->client_id, 'token' => 'unknown' ) )->get_status() );
-		$this->assertSame( 200, $this->post( '/revoke', array( 'client_id' => $this->client_id, 'token' => $p['refresh_token'] ) )->get_status() );
+		$this->assertSame(
+			200,
+			$this->post(
+				'/revoke',
+				array(
+					'client_id' => $this->client_id,
+					'token'     => 'unknown',
+				)
+			)->get_status()
+		);
+		$this->assertSame(
+			200,
+			$this->post(
+				'/revoke',
+				array(
+					'client_id' => $this->client_id,
+					'token'     => $p['refresh_token'],
+				)
+			)->get_status()
+		);
 		$this->assertNull( Tokens::validate_access( $p['access_token'] ) );
 	}
 
@@ -938,7 +956,13 @@ class TokensTest extends WP_UnitTestCase {
 		global $wpdb;
 		$p        = $this->exchange();
 		$break    = $this->break_query( static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_tokens` SET revoked = 1 WHERE id" ) );
-		$response = $this->post( '/revoke', array( 'client_id' => $this->client_id, 'token' => $p['access_token'] ) );
+		$response = $this->post(
+			'/revoke',
+			array(
+				'client_id' => $this->client_id,
+				'token'     => $p['access_token'],
+			)
+		);
 		$this->unbreak( $break );
 		$this->assertSame( 500, $response->get_status() );
 		$this->assertSame( 'server_error', $response->get_data()['error'] );
@@ -967,7 +991,12 @@ class TokensTest extends WP_UnitTestCase {
 			'grants' => "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at",
 		);
 		foreach ( $starts as $table => $start ) {
-			$user  = self::factory()->user->create( array( 'role' => 'editor', 'user_email' => "gone-$table@example.org" ) );
+			$user  = self::factory()->user->create(
+				array(
+					'role'       => 'editor',
+					'user_email' => "gone-$table@example.org",
+				)
+			);
 			$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array() ), null );
 			$break = $this->break_query( static fn( $q ) => str_starts_with( $q, $start ) );
 			$again = null;
@@ -1207,7 +1236,11 @@ class TokensTest extends WP_UnitTestCase {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$stored = $wpdb->get_var( $wpdb->prepare( "SELECT abilities FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $this->grant_of( $p ) ) );
 		$this->assertSame( $approved, json_decode( $stored, true ) );
-		$this->assertEqualSets( array_column( $approved, 'name' ), Tokens::validate_access( $p['access_token'] )->abilities );
+		// Publishing is served only once its person switches it on for this connection.
+		$all = array_column( $approved, 'name' );
+		$this->assertEqualSets( array_diff( $all, Features::publish_tools() ), Tokens::validate_access( $p['access_token'] )->abilities );
+		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'publish_on' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $this->grant_of( $p ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertEqualSets( $all, Tokens::validate_access( $p['access_token'] )->abilities );
 	}
 
 	public function test_a_provider_change_or_a_destructive_flip_serves_nothing_from_the_stored_grant(): void {
@@ -1217,7 +1250,10 @@ class TokensTest extends WP_UnitTestCase {
 
 		$moved = array( array( 'provider' => 'other/other.php' ) + $update );
 		$flip  = array( array( 'destructive' => false ) + $update );
-		foreach ( array( 'provider' => $moved, 'destructive' => $flip ) as $why => $entries ) {
+		foreach ( array(
+			'provider'    => $moved,
+			'destructive' => $flip,
+		) as $why => $entries ) {
 			$pair = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, $entries ), null );
 			$this->assertSame( array(), Tokens::validate_access( $pair['access_token'] )->abilities, $why );
 		}
@@ -1327,10 +1363,10 @@ class TokensTest extends WP_UnitTestCase {
 	}
 
 	public function test_revoke_with_a_wrong_secret_is_invalid_client_and_counted(): void {
-		$c = $this->confidential();
-		$p = $this->exchange( $c['client_id'], array( 'client_secret' => $c['client_secret'] ) );
+		$c           = $this->confidential();
+		$p           = $this->exchange( $c['client_id'], array( 'client_secret' => $c['client_secret'] ) );
 		list( $max ) = RateLimit::LIMITS['secret_fail'];
-		$revoke = fn( string $secret ) => $this->post(
+		$revoke      = fn( string $secret ) => $this->post(
 			'/revoke',
 			array(
 				'client_id'     => $c['client_id'],
@@ -1439,8 +1475,8 @@ class TokensTest extends WP_UnitTestCase {
 
 	/** A password change ends the user's AI connections, as it ends their sessions; other saves and users are untouched. */
 	public function test_a_password_change_revokes_that_users_connections(): void {
-		$other = self::factory()->user->create( array( 'role' => 'editor' ) );
-		$live  = function ( int $user ): string {
+		$other  = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$live   = function ( int $user ): string {
 			$grant = Tokens::create_grant( $this->client_id, $user, array() );
 			$this->assertGreaterThan( 0, $grant );
 			return Tokens::issue_pair( $grant, null )['access_token'];
@@ -1572,7 +1608,7 @@ class TokensTest extends WP_UnitTestCase {
 				$wpdb->delete( $wpdb->users, array( 'ID' => $user ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			}
 		);
-		$r = $this->token( $this->exchange_params_with_code( $code ) );
+		$r            = $this->token( $this->exchange_params_with_code( $code ) );
 		remove_filter( 'query', $hook );
 		$this->assertSame( 'invalid_grant', $r['error'] ?? null, 'deleted during the exchange' );
 		$this->assertSame( $granted + 1, $this->grant_count(), 'the control: the grant was made' );
@@ -1588,8 +1624,8 @@ class TokensTest extends WP_UnitTestCase {
 		global $wpdb;
 		$strip = static fn( array $lines ) => array_map( static fn( $l ) => preg_replace( '/^\[[^\]]*\] /', '', $l ), $lines );
 		$cases = array(
-			'the grants UPDATE'   => array( "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at", 'AI With Me: internal error: a user\'s connections could not all be revoked after a password change.' ),
-			'the time write'      => array( "INSERT INTO `{$wpdb->usermeta}`", 'AI With Me: internal error: the time of a password change could not be saved.' ),
+			'the grants UPDATE' => array( "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at", 'AI With Me: internal error: a user\'s connections could not all be revoked after a password change.' ),
+			'the time write'    => array( "INSERT INTO `{$wpdb->usermeta}`", 'AI With Me: internal error: the time of a password change could not be saved.' ),
 		);
 		foreach ( $cases as $what => list( $start, $line ) ) {
 			$user  = self::factory()->user->create( array( 'role' => 'editor' ) );
@@ -1612,10 +1648,17 @@ class TokensTest extends WP_UnitTestCase {
 		// request's object cache, which redeem() already filled with this user's meta.
 		$hook = $this->before_grant_insert(
 			static function () use ( $wpdb, $user ) {
-				$wpdb->insert( $wpdb->usermeta, array( 'user_id' => $user, 'meta_key' => Tokens::REVOKED_META, 'meta_value' => sprintf( '%.6F', microtime( true ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->insert(
+					$wpdb->usermeta,
+					array(
+						'user_id'    => $user,
+						'meta_key'   => Tokens::REVOKED_META,
+						'meta_value' => sprintf( '%.6F', microtime( true ) ),
+					)
+				); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			}
 		);
-		$r       = $this->token( $this->exchange_params_with_code( $code ) );
+		$r    = $this->token( $this->exchange_params_with_code( $code ) );
 		remove_filter( 'query', $hook );
 		$this->assertSame( 'invalid_grant', $r['error'] ?? null );
 		$this->assertSame( $granted + 1, $this->grant_count(), 'the control: the grant was made' );
@@ -1674,9 +1717,9 @@ class TokensTest extends WP_UnitTestCase {
 
 	/** A wp_update_user() whose insert fails changes no password, so it revokes nothing. */
 	public function test_a_failed_profile_password_change_revokes_nothing(): void {
-		$old   = get_userdata( $this->editor )->user_pass;
-		$token = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array() ), null )['access_token'];
-		$fail  = static fn() => array();
+		$old     = get_userdata( $this->editor )->user_pass;
+		$token   = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array() ), null )['access_token'];
+		$fail    = static fn() => array();
 		add_filter( 'wp_pre_insert_user_data', $fail );
 		$updated = wp_update_user(
 			array(

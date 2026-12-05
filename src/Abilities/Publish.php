@@ -1,0 +1,297 @@
+<?php
+/**
+ * The publish feature (#82): publish, schedule and unpublish a post, for a connection whose person switched publishing
+ * on for it, recorded with an undo on Settings > AI connections.
+ *
+ * @package AIWithMe
+ */
+
+namespace AIWithMe\Abilities;
+
+use AIWithMe\Admin\Connections;
+use AIWithMe\Connection;
+use AIWithMe\Features;
+use AIWithMe\Plugin;
+use WP_Error;
+use WP_Post;
+
+defined( 'ABSPATH' ) || exit;
+
+final class Publish {
+
+	public const PUBLISH_NAME   = 'ai-with-me/publish-post';
+	public const UNPUBLISH_NAME = 'ai-with-me/unpublish-post';
+
+	/** How far ahead a schedule must be, and how far ahead a scheduled date must still be for an undo to restore it. */
+	private const LEAD = 2 * MINUTE_IN_SECONDS;
+
+	/** How long a publish stays on the screen with its undo. */
+	private const KEEP = 30 * DAY_IN_SECONDS;
+
+	/**
+	 * @param array<string,mixed>|null $input Ability input: post_id, and at (UTC Y-m-d H:i:s) to schedule.
+	 * @return array<string,mixed>|WP_Error
+	 */
+	public static function publish( ?array $input = null ): array|WP_Error {
+		$input = $input ?? array();
+		$at    = null;
+		if ( isset( $input['at'] ) ) {
+			$d = is_string( $input['at'] ) ? \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $input['at'], new \DateTimeZone( 'UTC' ) ) : false;
+			if ( false === $d || $d->format( 'Y-m-d H:i:s' ) !== $input['at'] || $d->getTimestamp() < time() + self::LEAD ) {
+				return new WP_Error( 'invalid_input', __( 'at must be a UTC time (Y-m-d H:i:s) at least 2 minutes from now.', 'ai-with-me' ), array( 'status' => 400 ) );
+			}
+			$at = $input['at'];
+		}
+		$change = null === $at ? array( 'post_status' => 'publish' ) : array(
+			'post_status'   => 'future',
+			'post_date_gmt' => $at,
+			'post_date'     => get_date_from_gmt( $at ),
+			'edit_date'     => true,
+		);
+		return self::act( self::PUBLISH_NAME, $input['post_id'] ?? null, $change, array( 'draft', 'pending' ) );
+	}
+
+	/**
+	 * @param array<string,mixed>|null $input Ability input: post_id.
+	 * @return array<string,mixed>|WP_Error
+	 */
+	public static function unpublish( ?array $input = null ): array|WP_Error {
+		return self::act( self::UNPUBLISH_NAME, ( $input ?? array() )['post_id'] ?? null, array( 'post_status' => 'draft' ), array( 'publish', 'future' ) );
+	}
+
+	/**
+	 * Every check, in order, whoever called: the connection and its switch, the post, its type and status and the v1
+	 * reach, then publish_posts; capabilities again right before the write. Then the record and the write.
+	 *
+	 * @param string[] $from The statuses this tool changes.
+	 */
+	private static function act( string $tool, mixed $raw_id, array $change, array $from ): array|WP_Error {
+		$grant = self::grant( $tool );
+		if ( is_wp_error( $grant ) ) {
+			return $grant;
+		}
+		$id = Write::id( $raw_id );
+		if ( 0 === $id || ! get_post( $id ) || ! current_user_can( 'edit_post', $id ) ) {
+			return Write::not_found();
+		}
+		$p = get_post( $id );
+		if ( 'draft' === $change['post_status'] ? ! self::published_by( $grant, $id ) : (int) $p->post_author !== $grant->user_id ) {
+			return self::refuse( $p, 'draft' === $change['post_status'] ? __( 'This app can only unpublish posts it published.', 'ai-with-me' ) : __( 'This app can only publish posts by the person it signs in as.', 'ai-with-me' ) );
+		}
+		if ( 'post' !== $p->post_type || '' !== $p->post_password || ! in_array( $p->post_status, $from, true ) ) {
+			return self::refuse( $p, __( 'Only a draft or pending post can be published here, and only a live or scheduled one unpublished. Private and password-protected posts stay as they are.', 'ai-with-me' ) );
+		}
+		if ( ! current_user_can( 'publish_posts' ) ) {
+			return new WP_Error( 'cannot_publish', __( 'The person this app signs in as may not publish posts on this site.', 'ai-with-me' ), array( 'status' => 403 ) );
+		}
+		return self::write( $p, $change, $grant );
+	}
+
+	/** The live grant that signed this call in, with publishing switched on for it and the tool still approved. */
+	private static function grant( string $tool ): \stdClass|WP_Error {
+		global $wpdb;
+		$c        = Connection::current();
+		$g        = null === $c || ! Features::is_on( 'publish' ) ? null : $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare( 'SELECT id, user_id, client_name, abilities FROM %i WHERE id = %d AND user_id = %d AND revoked_at IS NULL AND publish_on IS NOT NULL', self::table( 'grants' ), $c['grant_id'], get_current_user_id() )
+		);
+		$approved = null === $g ? null : json_decode( (string) $g->abilities, true );
+		if ( ! is_array( $approved ) || ! in_array( $tool, Features::served_names( $approved ), true ) ) {
+			return new WP_Error( 'publishing_off', __( 'Publishing is off for this app. The person it signs in as can switch it on in WordPress, under Settings > AI connections.', 'ai-with-me' ), array( 'status' => 403 ) );
+		}
+		return (object) array(
+			'id'          => (int) $g->id,
+			'user_id'     => (int) $g->user_id,
+			'client_name' => (string) $g->client_name,
+		);
+	}
+
+	/** Whether this connection published or scheduled post $id, and that is not undone. */
+	private static function published_by( object $grant, int $id ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT id FROM %i WHERE grant_id = %d AND user_id = %d AND post_id = %d AND to_status IN ('publish', 'future') AND done_at IS NOT NULL AND undone_at IS NULL LIMIT 1", self::table( 'publishes' ), $grant->id, $grant->user_id, $id ) );
+	}
+
+	/** A refusal that names the reason and the post's edit link, in the message too, since the adapter passes on only that. */
+	private static function refuse( WP_Post $p, string $why ): WP_Error {
+		$link = get_edit_post_link( $p->ID, 'raw' );
+		/* translators: 1: the reason, 2: the post's edit link. */
+		return new WP_Error( 'edit_in_wordpress', $link ? sprintf( __( '%1$s Open it in WordPress: %2$s', 'ai-with-me' ), $why, $link ) : $why, array( 'edit_link' => $link ? $link : null ) );
+	}
+
+	/**
+	 * The record first, pending; then the change; then the post read back, its real status and date stored and the
+	 * record marked done. A failed change deletes the record, and a record that cannot be written changes nothing.
+	 */
+	private static function write( WP_Post $p, array $change, object $grant ): array|WP_Error {
+		global $wpdb;
+		if ( ! current_user_can( 'publish_posts' ) || ! current_user_can( 'edit_post', $p->ID ) ) {
+			return Write::not_found();
+		}
+		$t  = self::table( 'publishes' );
+		$ok = $wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$t,
+			array(
+				'grant_id'    => $grant->id,
+				'client_name' => $grant->client_name,
+				'user_id'     => $grant->user_id,
+				'post_id'     => $p->ID,
+				'action'      => 'draft' === $change['post_status'] ? 'unpublish' : 'publish',
+				'from_status' => $p->post_status,
+				'to_status'   => $change['post_status'],
+				'created_at'  => gmdate( 'Y-m-d H:i:s' ),
+			)
+		);
+		if ( ! $ok ) {
+			return new WP_Error( 'record_failed', __( 'Nothing was changed: this could not be recorded on the site.', 'ai-with-me' ), array( 'status' => 500 ) );
+		}
+		$row  = (int) $wpdb->insert_id;
+		$done = wp_update_post( wp_slash( $change + array( 'ID' => $p->ID ) ), true );
+		if ( is_wp_error( $done ) || 0 === $done ) {
+			$wpdb->delete( $t, array( 'id' => $row ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			return is_wp_error( $done ) ? $done : new WP_Error( 'update_failed', __( 'The post could not be changed.', 'ai-with-me' ), array( 'status' => 500 ) );
+		}
+		clean_post_cache( $p->ID );
+		$fresh = get_post( $p->ID );
+		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$t,
+			array(
+				'action'    => array(
+					'future' => 'schedule',
+					'draft'  => 'unpublish',
+				)[ $fresh->post_status ] ?? 'publish',
+				'to_status' => $fresh->post_status,
+				'at'        => 'future' === $fresh->post_status ? $fresh->post_date_gmt : null,
+				'done_at'   => gmdate( 'Y-m-d H:i:s' ),
+			),
+			array( 'id' => $row )
+		);
+		$next = array(
+			'publish' => __( 'It is live. The person can undo it in WordPress, under Settings > AI connections.', 'ai-with-me' ),
+			'future'  => __( 'It is scheduled for date_gmt. The person can undo it in WordPress, under Settings > AI connections.', 'ai-with-me' ),
+		);
+		return Posts::shape( $fresh, false ) + array( 'next_step' => $next[ $fresh->post_status ] ?? __( 'It is a draft again.', 'ai-with-me' ) );
+	}
+
+	/** How many posts this connection scheduled that are still set to go live. */
+	public static function scheduled_count( int $grant_id, int $user_id ): int {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT r.post_id) FROM %i r JOIN %i p ON p.ID = r.post_id WHERE r.grant_id = %d AND r.user_id = %d AND r.to_status = 'future' AND r.done_at IS NOT NULL AND r.undone_at IS NULL AND p.post_status = 'future'", self::table( 'publishes' ), $wpdb->posts, $grant_id, $user_id ) );
+	}
+
+	/**
+	 * The record rows $viewer may see from the last 30 days, newest first: their own, or all for an administrator.
+	 * A pending row shows once it is a minute old, as not confirmed. A schedule's 30 days count from its time.
+	 */
+	public static function rows( int $viewer ): array {
+		global $wpdb;
+		$since = gmdate( 'Y-m-d H:i:s', time() - self::KEEP );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM %i WHERE (%d = 1 OR user_id = %d) AND (done_at IS NOT NULL OR created_at < %s) AND (created_at >= %s OR (to_status = 'future' AND at >= %s)) ORDER BY id DESC",
+				self::table( 'publishes' ),
+				(int) user_can( $viewer, 'manage_options' ),
+				$viewer,
+				gmdate( 'Y-m-d H:i:s', time() - MINUTE_IN_SECONDS ),
+				$since,
+				$since
+			)
+		);
+	}
+
+	/** The record on the connections screen. Every value is escaped: the app's name is the app's own choice. */
+	public static function render_record( int $viewer ): void {
+		$rows = self::rows( $viewer );
+		if ( array() === $rows ) {
+			return;
+		}
+		printf(
+			'<h2 id="aiwm-publishes">%s</h2><p>%s</p><table class="widefat striped"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th>%s</th><th></th></tr></thead><tbody>',
+			esc_html__( 'Published by AI apps', 'ai-with-me' ),
+			esc_html__( 'Undo puts a post back as it was. It cannot recall what publishing already sent out, such as feeds, pingbacks and emails. Undoing an unpublish publishes the post again, so those go out again.', 'ai-with-me' ),
+			esc_html__( 'App', 'ai-with-me' ),
+			esc_html__( 'Post', 'ai-with-me' ),
+			esc_html__( 'What', 'ai-with-me' ),
+			esc_html__( 'When', 'ai-with-me' )
+		);
+		foreach ( $rows as $r ) {
+			$what = array(
+				'publish' => __( 'Published', 'ai-with-me' ),
+				'future'  => __( 'Scheduled', 'ai-with-me' ),
+				'draft'   => __( 'Unpublished', 'ai-with-me' ),
+			)[ $r->to_status ] ?? $r->to_status;
+			if ( null === $r->done_at ) {
+				$what .= ' ' . __( '(not confirmed)', 'ai-with-me' );
+			}
+			$user = get_userdata( (int) $r->user_id );
+			printf(
+				'<tr><td>%s<br>%s</td><td>%s</td><td>%s</td><td>%s</td><td>',
+				esc_html( $r->client_name ),
+				esc_html( $user ? $user->display_name : '' ),
+				esc_html( get_the_title( (int) $r->post_id ) ),
+				esc_html( $what ),
+				esc_html( self::when( null !== $r->at ? $r->at : $r->created_at ) )
+			);
+			if ( null === $r->undone_at ) {
+				Connections::button( 'aiwm_publish_undo', (int) $r->id, __( 'Undo', 'ai-with-me' ) );
+			} else {
+				esc_html_e( 'Undone', 'ai-with-me' );
+			}
+			echo '</td></tr>';
+		}
+		echo '</tbody></table>';
+	}
+
+	/**
+	 * Puts a recorded post back to its earlier status, if it is unchanged since (a schedule that went live at its time
+	 * counts as unchanged), $viewer may edit it, and may publish when the earlier status was live or scheduled. A
+	 * schedule is restored only while the post's own date is still ahead, or WordPress would publish it at once.
+	 */
+	public static function undo( int $row_id, int $viewer ): bool|WP_Error {
+		$r = null;
+		foreach ( self::rows( $viewer ) as $row ) {
+			$r = (int) $row->id === $row_id && null === $row->undone_at ? $row : $r;
+		}
+		$p       = null === $r ? null : get_post( (int) $r->post_id );
+		$changed = new WP_Error( 'aiwm_changed', __( 'This post has changed since; open it in WordPress instead.', 'ai-with-me' ) );
+		if ( null === $p ) {
+			return null === $r ? new WP_Error( 'aiwm_no_record', __( 'That record does not exist or is already undone.', 'ai-with-me' ) ) : $changed;
+		}
+		$same = $p->post_status === $r->to_status || ( 'future' === $r->to_status && 'publish' === $p->post_status && $p->post_date_gmt === $r->at );
+		$live = in_array( $r->from_status, array( 'publish', 'future' ), true );
+		if ( ! $same || ! user_can( $viewer, 'edit_post', $p->ID ) || ( $live && ! user_can( $viewer, 'publish_posts' ) )
+			|| ( 'future' === $r->from_status && strtotime( $p->post_date_gmt . ' UTC' ) < time() + self::LEAD ) ) {
+			return $changed;
+		}
+		$back = array(
+			'ID'          => $p->ID,
+			'post_status' => $r->from_status,
+		);
+		if ( 'future' === $r->from_status ) {
+			$back += array(
+				'post_date'     => $p->post_date,
+				'post_date_gmt' => $p->post_date_gmt,
+				'edit_date'     => true,
+			);
+		}
+		$done = wp_update_post( wp_slash( $back ), true );
+		if ( is_wp_error( $done ) || 0 === $done ) {
+			return is_wp_error( $done ) ? $done : new WP_Error( 'update_failed', __( 'The post could not be changed.', 'ai-with-me' ), array( 'status' => 500 ) );
+		}
+		global $wpdb;
+		$wpdb->update( self::table( 'publishes' ), array( 'undone_at' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $r->id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return true;
+	}
+
+	/** A stored UTC datetime in the site's date and time format. */
+	private static function when( string $gmt ): string {
+		return (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $gmt . ' UTC' ) );
+	}
+
+	private static function table( string $name ): string {
+		global $wpdb;
+		return $wpdb->prefix . Plugin::PREFIX . $name;
+	}
+}

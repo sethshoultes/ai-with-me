@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Schema {
 
-	public const VERSION = 3;
+	public const VERSION = 4;
 
 	/** Back-off after an upgrade that could not finish, so a broken schema is not rebuilt on every request. */
 	private const RETRY_AFTER = 5 * MINUTE_IN_SECONDS;
@@ -49,7 +49,26 @@ final class Schema {
   created_at datetime NOT NULL,
   last_used datetime NULL,
   revoked_at datetime NULL,
+  publish_on datetime NULL,
   PRIMARY KEY  (id),
+  KEY user_id (user_id)
+) {$collate};",
+			// Each publish, schedule or unpublish by an AI app (#82): written pending, then done after the post changed.
+			$p . 'publishes'     => "CREATE TABLE {$p}publishes (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  grant_id bigint(20) unsigned NOT NULL,
+  client_name varchar(100) NOT NULL,
+  user_id bigint(20) unsigned NOT NULL,
+  post_id bigint(20) unsigned NOT NULL,
+  action varchar(10) NOT NULL,
+  from_status varchar(20) NOT NULL,
+  to_status varchar(20) NOT NULL,
+  at datetime NULL,
+  created_at datetime NOT NULL,
+  done_at datetime NULL,
+  undone_at datetime NULL,
+  PRIMARY KEY  (id),
+  KEY grant_post (grant_id,post_id),
   KEY user_id (user_id)
 ) {$collate};",
 			$p . 'tokens'        => "CREATE TABLE {$p}tokens (
@@ -130,6 +149,11 @@ final class Schema {
 			if ( 0 !== strcasecmp( $table, (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) ) ) {
 				return;
 			}
+		}
+		// dbDelta reports no failed ALTER, and every token check reads publish_on, so version 4 is recorded only with it.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( null === $wpdb->get_var( $wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', $wpdb->prefix . Plugin::PREFIX . 'grants', 'publish_on' ) ) ) {
+			return;
 		}
 		update_option( Plugin::PREFIX . 'schema_version', self::VERSION );
 	}
