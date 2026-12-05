@@ -935,7 +935,7 @@
 			"name": "ai-with-me/unpublish-post",
 			"feature": "publish",
 			"label": "Unpublish post",
-			"description": "Moves a live or scheduled post that this app published back to draft. Only when the person has switched publishing on for this app.",
+			"description": "Moves a live or scheduled post that this app published in the last 30 days back to draft. Only when the person has switched publishing on for this app.",
 			"input_schema": {
 				"type": "object",
 				"additionalProperties": false,

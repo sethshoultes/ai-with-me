@@ -76,7 +76,7 @@ final class Publish {
 		}
 		$p = get_post( $id );
 		if ( 'draft' === $change['post_status'] ? ! self::published_by( $grant, $id ) : (int) $p->post_author !== $grant->user_id ) {
-			return self::refuse( $p, 'draft' === $change['post_status'] ? __( 'This app can only unpublish posts it published.', 'ai-with-me' ) : __( 'This app can only publish posts by the person it signs in as.', 'ai-with-me' ) );
+			return self::refuse( $p, 'draft' === $change['post_status'] ? __( 'This app can only unpublish posts it published in the last 30 days.', 'ai-with-me' ) : __( 'This app can only publish posts by the person it signs in as.', 'ai-with-me' ) );
 		}
 		if ( 'post' !== $p->post_type || '' !== $p->post_password || ! in_array( $p->post_status, $from, true ) ) {
 			return self::refuse( $p, __( 'Only a draft or pending post can be published here, and only a live or scheduled one unpublished. Private and password-protected posts stay as they are.', 'ai-with-me' ) );
@@ -283,6 +283,35 @@ final class Publish {
 		global $wpdb;
 		$wpdb->update( self::table( 'publishes' ), array( 'undone_at' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $r->id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return true;
+	}
+
+	/**
+	 * On any write of the feature switches: publishing off site-wide clears every connection's switch, and so does
+	 * switching it back on, so a switch left by an earlier write that skipped this (0.3.0's WP-CLI path) never revives.
+	 *
+	 * @param mixed $old The option's value before an update; the option name on an add.
+	 */
+	public static function clear_switches_if_off( mixed $old = null ): void {
+		$was_off = is_array( $old ) && false === ( $old[ Features::switch_key( 'publish' ) ] ?? true );
+		if ( $was_off || ! Features::is_on( 'publish' ) ) {
+			self::clear_switches();
+		}
+	}
+
+	/** Clears every connection's switch; also on deleting the option, which resets every feature to its default. */
+	public static function clear_switches(): void {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET publish_on = NULL WHERE publish_on IS NOT NULL', self::table( 'grants' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/**
+	 * Daily: deletes undone rows and rows 30 days past their time (a schedule's, else when made). A deleted user's rows
+	 * stay until then, so an administrator keeps the record and undo of what that user's app still has going live.
+	 */
+	public static function purge(): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE undone_at IS NOT NULL OR COALESCE(at, created_at) < %s', self::table( 'publishes' ), gmdate( 'Y-m-d H:i:s', time() - self::KEEP ) ) );
 	}
 
 	/** A stored UTC datetime in the site's date and time format. */
