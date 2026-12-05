@@ -155,6 +155,37 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertWPError( Connections::disconnect( $grant, $this->author ), 'an already revoked grant is gone' );
 	}
 
+	/** A revoke the database refuses shows the failure, never "Disconnected", and leaves no token that works. */
+	public function test_a_failed_disconnect_says_so_and_leaves_no_live_token(): void {
+		global $wpdb;
+		$grant = $this->grant( $this->author, 'Muse' );
+		$pair  = Tokens::issue_pair( $grant, null );
+		$break = static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at" ) ? 'SELECT * FROM aiwm_no_such_table_x' : $q;
+		add_filter( 'query', $break );
+		$wpdb->suppress_errors( true );
+		try {
+			$this->post_as( $this->author, 'handle_disconnect', array( 'grant_id' => (string) $grant ), 'aiwm_disconnect_' . $grant );
+			$this->fail( 'Expected the failure notice.' );
+		} catch ( WPDieException $e ) {
+			$this->assertSame( Tokens::revoke_failed()->get_error_message(), $e->getMessage() );
+		}
+		$this->assertNull( Tokens::validate_access( $pair['access_token'] ) );
+
+		$older = $this->grant( $this->author, 'Muse' );
+		$keep  = $this->grant( $this->author, 'Muse' );
+		$pair  = Tokens::issue_pair( $older, null );
+		$n     = Connections::disconnect_older( $keep, $this->author );
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( false );
+		$this->assertWPError( $n );
+		$this->assertNull( Tokens::validate_access( $pair['access_token'] ) );
+
+		// The control: with no fault the same disconnect succeeds, catching both grants whose revoke failed.
+		$this->assertSame( 2, Connections::disconnect_older( $keep, $this->author ) );
+		$this->assertFalse( self::live( $grant ) );
+		$this->assertFalse( self::live( $older ) );
+	}
+
 	public function test_disconnect_older_keeps_only_the_newest_of_that_app(): void {
 		$first  = $this->grant( $this->author, 'Muse' );
 		$second = $this->grant( $this->author, 'Muse' );

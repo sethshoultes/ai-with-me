@@ -90,13 +90,13 @@ final class Connections {
 		if ( is_wp_error( $grant ) ) {
 			return $grant;
 		}
-		Tokens::revoke_grant( $grant_id );
-		return true;
+		return Tokens::revoke_grant( $grant_id ) ? true : Tokens::revoke_failed();
 	}
 
 	/**
 	 * Revokes the grant owner's live grants that are older than this one and carry exactly the same app name, keeping
-	 * this one. Only older ones, so a connection made after the page was shown is never caught. Returns how many.
+	 * this one. Only older ones, so a connection made after the page was shown is never caught. Returns how many, or a
+	 * server_error when any of them could not be revoked (the rest are still tried).
 	 */
 	public static function disconnect_older( int $grant_id, int $viewer_id ): int|WP_Error {
 		$grant = self::allowed( $grant_id, $viewer_id );
@@ -107,14 +107,15 @@ final class Connections {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$older = $wpdb->get_results( $wpdb->prepare( 'SELECT id, client_name FROM %i WHERE user_id = %d AND id < %d AND revoked_at IS NULL', self::table(), $grant->user_id, $grant_id ) );
 		$n     = 0;
+		$ok    = true;
 		foreach ( $older as $g ) {
 			// Compared in PHP: the column's collation would match names that differ only in case.
 			if ( $g->client_name === $grant->client_name ) {
-				Tokens::revoke_grant( (int) $g->id );
+				$ok = Tokens::revoke_grant( (int) $g->id ) && $ok;
 				++$n;
 			}
 		}
-		return $n;
+		return $ok ? $n : Tokens::revoke_failed();
 	}
 
 	/** On admin_post_aiwm_disconnect. */

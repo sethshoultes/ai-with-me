@@ -10,6 +10,7 @@ use AIWithMe\OAuth\AuthCodes;
 use AIWithMe\OAuth\Cimd;
 use AIWithMe\OAuth\Clients;
 use AIWithMe\OAuth\Metadata;
+use AIWithMe\OAuth\OneTime;
 use AIWithMe\OAuth\RateLimit;
 use AIWithMe\OAuth\Tokens;
 use AIWithMe\Plugin;
@@ -332,6 +333,44 @@ class TokensTest extends WP_UnitTestCase {
 		$this->assertNotNull( $this->revoked_at( $grant2 ) );
 	}
 
+	/**
+	 * Rewrites the row for $kind/$secret to {"v":"A"} just before the statement that takes it runs, a value equal to
+	 * the {"v":"a"} it was read with under the column's case-insensitive collation but not byte for byte.
+	 */
+	private function rewrite_before_take( string $kind, string $secret, array &$taking ): void {
+		global $wpdb;
+		$name    = 'aiwm_' . $kind . '_' . hash( 'sha256', $secret ) . '_';
+		$rewrite = function ( $q ) use ( &$rewrite, &$taking, $name, $wpdb ) {
+			if ( str_contains( $q, $name ) && preg_match( '/^\s*(DELETE|UPDATE)\b.*option_value/is', $q ) ) {
+				remove_filter( 'query', $rewrite );
+				$taking[] = $q;
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->query( $wpdb->prepare( 'UPDATE %i SET option_value = %s WHERE option_name LIKE %s', $wpdb->options, '{"v":"A"}', $wpdb->esc_like( $name ) . '%' ) );
+			}
+			return $q;
+		};
+		add_filter( 'query', $rewrite );
+	}
+
+	/** take() and take_into() match the value they read byte for byte, with CAST rather than the deprecated BINARY expr. */
+	public function test_one_time_takes_match_the_value_read_byte_for_byte(): void {
+		$taking = array();
+		OneTime::put( 'code', 'take-me', array( 'v' => 'a' ), 60 );
+		$this->rewrite_before_take( 'code', 'take-me', $taking );
+		$this->assertSame( array( 'v' => 'A' ), OneTime::take( 'code', 'take-me' ), 'take() re-reads a row rewritten after its read' );
+
+		OneTime::put( 'code', 'into-me', array( 'v' => 'a' ), 60 );
+		$this->rewrite_before_take( 'code', 'into-me', $taking );
+		$this->assertNull( OneTime::take_into( 'code', 'into-me', 'code_spent', array(), 60 ), 'take_into() does not take a row rewritten after its read' );
+		$this->assertSame( array( 'v' => 'A' ), OneTime::take( 'code', 'into-me' ), 'the rewritten row is still there' );
+
+		$this->assertCount( 2, $taking );
+		foreach ( $taking as $q ) {
+			$this->assertDoesNotMatchRegularExpression( '/\bBINARY\s+option_value\b/i', $q );
+			$this->assertStringContainsString( 'CAST(option_value AS BINARY) = CAST(', $q );
+		}
+	}
+
 	public function test_create_grant_refuses_a_user_id_below_one(): void {
 		$this->assertSame( 0, Tokens::create_grant( $this->client_id, 0, array() ) );
 		$this->assertGreaterThan( 0, Tokens::create_grant( $this->client_id, $this->editor, array() ) );
@@ -452,6 +491,42 @@ class TokensTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_failed_first_pair_revokes_the_new_grant(): void {
+		global $wpdb;
+		$this->fail_next_pair_insert();
+		$wpdb->suppress_errors( true );
+		$reply = $this->exchange();
+		$wpdb->suppress_errors( false );
+
+		$this->assertSame( 500, $reply['_status'] );
+		$this->assertSame( 'server_error', $reply['error'] );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$grant = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(id) FROM %i', $wpdb->prefix . 'aiwm_grants' ) );
+		$this->assertGreaterThan( 0, $grant );
+		$this->assertNotNull( $this->revoked_at( $grant ), 'no dead grant is left live on the connections screen' );
+
+		// The control: a working insert leaves the grant live.
+		$pair = $this->exchange();
+		$this->assertSame( 200, $pair['_status'] );
+		$this->assertNull( $this->revoked_at( $this->grant_of( $pair ) ) );
+	}
+
+	public function test_a_failed_first_pair_whose_revoke_fails_is_still_server_error_and_logs_one_line(): void {
+		global $wpdb;
+		$reply = null;
+		$lines = self::logged(
+			function () use ( &$reply ) {
+				$this->fail_next_pair_insert();
+				$break = $this->fail_revoke( 'grants' );
+				$reply = $this->exchange();
+				$this->unbreak( $break );
+			}
+		);
+		$this->assertSame( 500, $reply['_status'] );
+		$this->assertSame( 'server_error', $reply['error'] );
+		$this->assertCount( 1, preg_grep( '/AI With Me: internal error: a connection whose tokens could not be saved could not be revoked\./', $lines ), implode( "\n", $lines ) );
+	}
+
 	public function test_a_failed_pair_insert_after_the_claim_leaves_the_refresh_token_usable(): void {
 		global $wpdb;
 		$p1 = $this->exchange();
@@ -547,7 +622,7 @@ class TokensTest extends WP_UnitTestCase {
 		global $wpdb;
 		$p1    = $this->exchange();
 		$grant = $this->grant_of( $p1 );
-		// The state between revoke_grant's two statements.
+		// A grant revoked while its tokens are not, as when revoke_grant's token UPDATE fails.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$wpdb->update( "{$wpdb->prefix}aiwm_grants", array( 'revoked_at' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $grant ) );
 		$before = $this->token_count();
@@ -558,6 +633,484 @@ class TokensTest extends WP_UnitTestCase {
 		$this->assertSame( $before, $this->token_count() );
 		$this->assertNull( $this->row( $p1['refresh_token'] )->used_at, 'the refresh token was not claimed' );
 		$this->assertNull( Tokens::validate_access( $p1['access_token'] ) );
+	}
+
+	/** Makes revoke_grant's UPDATE of aiwm_$table ('tokens' or 'grants') fail until unbreak(). */
+	private function fail_revoke( string $table ): Closure {
+		global $wpdb;
+		$start = 'tokens' === $table ? "UPDATE `{$wpdb->prefix}aiwm_tokens` SET revoked = 1 WHERE grant_id" : "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at";
+		return $this->break_query( static fn( $q ) => str_starts_with( $q, $start ) );
+	}
+
+	/** Makes every query $match accepts fail, after the first $skip of them, until unbreak(). */
+	private function break_query( Closure $match, int $skip = 0 ): Closure {
+		global $wpdb;
+		$break = static function ( $q ) use ( $match, &$skip ) {
+			if ( ! $match( $q ) ) {
+				return $q;
+			}
+			return 0 < $skip-- ? $q : 'SELECT * FROM aiwm_no_such_table_x';
+		};
+		add_filter( 'query', $break );
+		$wpdb->suppress_errors( true );
+		return $break;
+	}
+
+	/** The SELECT that OneTime::find() runs for a row of $kind ('code' also matches 'code_spent'). */
+	private static function one_time_read( string $kind ): Closure {
+		$like = str_replace( '_', '\\\\_', 'aiwm_' . $kind . '_' ); // esc_like()'s backslash, escaped again by prepare().
+		return static fn( $q ) => str_starts_with( $q, 'SELECT option_name, option_value FROM' ) && str_contains( $q, $like );
+	}
+
+	/** The SELECT that Tokens::refresh_row() runs. */
+	private static function token_read(): Closure {
+		return static fn( $q ) => str_starts_with( $q, 'SELECT t.id, t.grant_id, t.kind, t.used_at' );
+	}
+
+	private function unbreak( Closure $break ): void {
+		global $wpdb;
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( false );
+	}
+
+	/** Either statement failing is reported, and the one that ran still leaves no token that works. */
+	public function test_revoke_grant_fails_closed_when_either_statement_fails(): void {
+		foreach ( array( 'tokens', 'grants' ) as $table ) {
+			$p     = $this->exchange();
+			$break = $this->fail_revoke( $table );
+			$ok    = Tokens::revoke_grant( $this->grant_of( $p ) );
+			$this->unbreak( $break );
+			$this->assertFalse( $ok, "a failed $table UPDATE is reported" );
+			$this->assertNull( Tokens::validate_access( $p['access_token'] ), "no live access token after a failed $table UPDATE" );
+			$this->assertSame( 'invalid_grant', $this->refresh( $p['refresh_token'] )['error'] );
+		}
+
+		// The control: with no fault both statements land, and revoking again is not a fault.
+		$p     = $this->exchange();
+		$grant = $this->grant_of( $p );
+		$this->assertTrue( Tokens::revoke_grant( $grant ) );
+		$this->assertNotNull( $this->revoked_at( $grant ) );
+		$this->assertSame( '1', (string) $this->row( $p['access_token'] )->revoked );
+		$this->assertSame( '1', (string) $this->row( $p['refresh_token'] )->revoked );
+		$this->assertTrue( Tokens::revoke_grant( $grant ) );
+	}
+
+	/** When the grant's UPDATE runs, its tokens are already revoked, so a revoke cut short never leaves live tokens. */
+	public function test_revoke_grant_revokes_the_tokens_before_the_grant(): void {
+		global $wpdb;
+		$p     = $this->exchange();
+		$grant = $this->grant_of( $p );
+		$live  = null;
+		$watch = function ( $q ) use ( &$live, $wpdb, $grant ) {
+			if ( null === $live && str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at" ) ) {
+				$live = -1;
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$live = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE grant_id = %d AND revoked = 0', $wpdb->prefix . 'aiwm_tokens', $grant ) );
+			}
+			return $q;
+		};
+		add_filter( 'query', $watch );
+		$this->assertTrue( Tokens::revoke_grant( $grant ) );
+		remove_filter( 'query', $watch );
+		$this->assertSame( 0, $live, 'no live token when the grant UPDATE ran' );
+	}
+
+	public function test_a_replay_whose_revoke_fails_is_server_error_and_leaves_no_live_token(): void {
+		foreach ( array( 'tokens', 'grants' ) as $table ) {
+			$params = $this->exchange_params_with_code( $this->code() );
+			$first  = $this->token( $params );
+			$this->assertSame( 200, $first['_status'] );
+			$break  = $this->fail_revoke( $table );
+			$replay = $this->token( $params );
+			$this->unbreak( $break );
+			$this->assertSame( 500, $replay['_status'], "a failed $table UPDATE is a server fault" );
+			$this->assertSame( 'server_error', $replay['error'] );
+			$this->assertNull( Tokens::validate_access( $first['access_token'] ) );
+		}
+	}
+
+	public function test_spent_whose_revoke_fails_is_server_error_and_leaves_no_live_token(): void {
+		foreach ( array( 'tokens', 'grants' ) as $table ) {
+			$code  = $this->code();
+			$c     = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
+			$grant = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'] );
+			$pair  = Tokens::issue_pair( $grant, null );
+			$this->assertNotNull( OneTime::take( 'code_spent', $code ), 'a replay took the tombstone' );
+			$break = $this->fail_revoke( $table );
+			$spent = AuthCodes::spent( $code, $grant );
+			$this->unbreak( $break );
+			$this->assertWPError( $spent );
+			$this->assertSame( 'server_error', $spent->get_error_code(), "a failed $table UPDATE is a server fault" );
+			$this->assertSame( 500, $spent->get_error_data()['status'] );
+			$this->assertNull( Tokens::validate_access( $pair['access_token'] ) );
+		}
+
+		// The control: with no fault, a taken tombstone is still plain invalid_grant.
+		$code  = $this->code();
+		$c     = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
+		$grant = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'] );
+		OneTime::take( 'code_spent', $code );
+		$this->assertSame( 'invalid_grant', AuthCodes::spent( $code, $grant )->get_error_code() );
+		$this->assertNotNull( $this->revoked_at( $grant ) );
+	}
+
+	public function test_refresh_reuse_whose_revoke_fails_is_server_error_and_leaves_no_live_token(): void {
+		foreach ( array( 'tokens', 'grants' ) as $table ) {
+			$p1 = $this->exchange();
+			$p2 = $this->refresh( $p1['refresh_token'] );
+			$this->used_ago( $p1['refresh_token'], Tokens::REFRESH_GRACE + 1 );
+			$break = $this->fail_revoke( $table );
+			$reuse = $this->refresh( $p1['refresh_token'] );
+			$this->unbreak( $break );
+			$this->assertSame( 500, $reuse['_status'], "a failed $table UPDATE is a server fault" );
+			$this->assertSame( 'server_error', $reuse['error'] );
+			$this->assertNull( Tokens::validate_access( $p2['access_token'] ) );
+		}
+	}
+
+	public function test_revoking_a_refresh_token_whose_grant_revoke_fails_is_server_error(): void {
+		foreach ( array( 'tokens', 'grants' ) as $table ) {
+			$p        = $this->exchange();
+			$break    = $this->fail_revoke( $table );
+			$response = $this->post(
+				'/revoke',
+				array(
+					'client_id' => $this->client_id,
+					'token'     => $p['refresh_token'],
+				)
+			);
+			$this->unbreak( $break );
+			$this->assertSame( 500, $response->get_status(), "a failed $table UPDATE is a server fault" );
+			$this->assertSame( 'server_error', $response->get_data()['error'] );
+			$this->assertNull( Tokens::validate_access( $p['access_token'] ) );
+		}
+	}
+
+	/** A replay whose revoke fails keeps the tombstone, so the next replay can still revoke the grant it names. */
+	public function test_a_replay_whose_revoke_fails_keeps_the_tombstone(): void {
+		$params = $this->exchange_params_with_code( $this->code() );
+		$first  = $this->token( $params );
+		$grant  = $this->grant_of( $first );
+		$break  = $this->fail_revoke( 'grants' );
+		$this->assertSame( 500, $this->token( $params )['_status'] );
+		$this->unbreak( $break );
+		$this->assertSame( array( 'grant_id' => $grant ), OneTime::read( 'code_spent', $params['code'] ), 'the tombstone still names the grant' );
+
+		// The next replay, with no fault, revokes it and uses the tombstone up.
+		$this->assertSame( 'invalid_grant', $this->token( $params )['error'] );
+		$this->assertNotNull( $this->revoked_at( $grant ) );
+		$this->assertNull( OneTime::read( 'code_spent', $params['code'] ) );
+	}
+
+	/** A fault reading the tombstone is a server error, never "no tombstone". */
+	public function test_a_replay_that_cannot_read_the_tombstone_is_server_error(): void {
+		$params = $this->exchange_params_with_code( $this->code() );
+		$first  = $this->token( $params );
+		$break  = $this->break_query( self::one_time_read( 'code_spent' ) );
+		$replay = $this->token( $params );
+		$this->unbreak( $break );
+		$this->assertSame( 500, $replay['_status'] );
+		$this->assertSame( 'server_error', $replay['error'] );
+
+		// The control: the same replay with the read working revokes; a code with no tombstone is invalid_grant.
+		$this->assertSame( 'invalid_grant', $this->token( $params )['error'] );
+		$this->assertNull( Tokens::validate_access( $first['access_token'] ) );
+		$this->assertSame( 'invalid_grant', $this->token( $this->exchange_params_with_code( 'never-issued' ) )['error'] );
+	}
+
+	/** A replay whose tombstone delete fails, at its read or its DELETE, is a 500 after the revoke, and keeps the tombstone. */
+	public function test_a_replay_whose_tombstone_drop_fails_is_server_error_and_still_revokes(): void {
+		global $wpdb;
+		$faults = array(
+			// read() is the first SELECT of the tombstone, drop() the second.
+			'read'   => array( self::one_time_read( 'code_spent' ), 1 ),
+			'delete' => array( static fn( $q ) => str_starts_with( $q, "DELETE FROM `{$wpdb->options}` WHERE option_name = 'aiwm_code_spent_" ), 0 ),
+		);
+		foreach ( $faults as $where => list( $match, $skip ) ) {
+			$params = $this->exchange_params_with_code( $this->code() );
+			$first  = $this->token( $params );
+			$grant  = $this->grant_of( $first );
+			$break  = $this->break_query( $match, $skip );
+			$replay = $this->token( $params );
+			$this->unbreak( $break );
+			$this->assertSame( 500, $replay['_status'], "a failed drop $where" );
+			$this->assertSame( 'server_error', $replay['error'] );
+			$this->assertNotNull( $this->revoked_at( $grant ), "revoked despite a failed drop $where" );
+			$this->assertNull( Tokens::validate_access( $first['access_token'] ) );
+			$this->assertSame( array( 'grant_id' => $grant ), OneTime::read( 'code_spent', $params['code'] ), 'the tombstone stays' );
+
+			// The control: the next replay with no fault uses the tombstone up.
+			$this->assertSame( 'invalid_grant', $this->token( $params )['error'] );
+			$this->assertNull( OneTime::read( 'code_spent', $params['code'] ) );
+		}
+	}
+
+	/** An expired code is null from take_into() and invalid_grant from redeem(), never the raw row. */
+	public function test_an_expired_code_is_null_not_its_row(): void {
+		OneTime::put( 'code', 'expired-into', array( 'v' => 1 ), -1 );
+		$this->assertNull( OneTime::take_into( 'code', 'expired-into', 'code_spent', array(), 60 ) );
+		OneTime::put( 'code', 'expired-take', array( 'v' => 1 ), -1 );
+		$this->assertNull( OneTime::take( 'code', 'expired-take' ) );
+		OneTime::put( 'code', 'expired-read', array( 'v' => 1 ), -1 );
+		$this->assertNull( OneTime::read( 'code', 'expired-read' ) );
+
+		$code = 'expired-code';
+		OneTime::put(
+			'code',
+			$code,
+			array(
+				'client_id'    => $this->client_id,
+				'redirect_uri' => self::REDIRECT,
+				'challenge'    => self::challenge(),
+				'scope'        => 'site',
+				'resource'     => Metadata::resource_url(),
+				'user_id'      => $this->editor,
+				'abilities'    => array(),
+			),
+			-1
+		);
+		$this->assertSame( 'invalid_grant', AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null )->get_error_code() );
+
+		// The control: the same code while live redeems.
+		$this->assertIsArray( AuthCodes::redeem( $this->code(), $this->client_id, self::REDIRECT, self::VERIFIER, null ) );
+	}
+
+	/** take() and take_into() report a failed read or delete as a WP_Error and keep the row. */
+	public function test_one_time_faults_are_errors_not_missing_rows(): void {
+		OneTime::put( 'code', 'faulty', array( 'v' => 1 ), 60 );
+		$break = $this->break_query( self::one_time_read( 'code' ) );
+		$this->assertWPError( OneTime::take( 'code', 'faulty' ), 'a failed read' );
+		$this->assertWPError( OneTime::take_into( 'code', 'faulty', 'code_spent', array(), 60 ), 'a failed read' );
+		$this->assertWPError( OneTime::read( 'code', 'faulty' ), 'a failed read' );
+		$this->unbreak( $break );
+
+		$break = $this->break_query( static fn( $q ) => str_starts_with( $q, 'DELETE FROM' ) && str_contains( $q, "'aiwm_code_" ) );
+		$this->assertWPError( OneTime::take( 'code', 'faulty' ), 'a failed delete' );
+		$this->unbreak( $break );
+
+		// The control: the row survived both faults, and a missing row is still null.
+		$this->assertSame( array( 'v' => 1 ), OneTime::take( 'code', 'faulty' ) );
+		$this->assertNull( OneTime::take( 'code', 'faulty' ) );
+		$this->assertNull( OneTime::read( 'code', 'faulty' ) );
+	}
+
+	/** A fault reading the token row on /revoke is a 500, not the 200 of an unknown token. */
+	public function test_revoke_that_cannot_read_the_token_is_server_error(): void {
+		$p = $this->exchange();
+		foreach ( array( 'access_token', 'refresh_token' ) as $which ) {
+			$break    = $this->break_query( self::token_read() );
+			$response = $this->post(
+				'/revoke',
+				array(
+					'client_id' => $this->client_id,
+					'token'     => $p[ $which ],
+				)
+			);
+			$this->unbreak( $break );
+			$this->assertSame( 500, $response->get_status(), $which );
+			$this->assertSame( 'server_error', $response->get_data()['error'] );
+		}
+
+		// The control: an unknown token is still 200, and the retry revokes.
+		$this->assertSame( 200, $this->post( '/revoke', array( 'client_id' => $this->client_id, 'token' => 'unknown' ) )->get_status() );
+		$this->assertSame( 200, $this->post( '/revoke', array( 'client_id' => $this->client_id, 'token' => $p['refresh_token'] ) )->get_status() );
+		$this->assertNull( Tokens::validate_access( $p['access_token'] ) );
+	}
+
+	/** Reuse whose second read of the row fails is a 500, not an invalid_grant that skips revoking the grant. */
+	public function test_refresh_reuse_that_cannot_reread_the_token_is_server_error(): void {
+		$p1 = $this->exchange();
+		$p2 = $this->refresh( $p1['refresh_token'] );
+		$this->used_ago( $p1['refresh_token'], Tokens::REFRESH_GRACE + 1 );
+		$break = $this->break_query( self::token_read(), 1 );
+		$reuse = $this->refresh( $p1['refresh_token'] );
+		$this->unbreak( $break );
+		$this->assertSame( 500, $reuse['_status'] );
+		$this->assertSame( 'server_error', $reuse['error'] );
+
+		// The control: the same reuse with the read working revokes the grant.
+		$this->assertSame( 'invalid_grant', $this->refresh( $p1['refresh_token'] )['error'] );
+		$this->assertNull( Tokens::validate_access( $p2['access_token'] ) );
+	}
+
+	/** A failed UPDATE revoking one access token is a 500. */
+	public function test_revoking_an_access_token_whose_update_fails_is_server_error(): void {
+		global $wpdb;
+		$p        = $this->exchange();
+		$break    = $this->break_query( static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_tokens` SET revoked = 1 WHERE id" ) );
+		$response = $this->post( '/revoke', array( 'client_id' => $this->client_id, 'token' => $p['access_token'] ) );
+		$this->unbreak( $break );
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'server_error', $response->get_data()['error'] );
+	}
+
+	/** Runs $fn with error_log pointed at a fresh file; returns the lines written. */
+	private static function logged( Closure $fn ): array {
+		$file   = wp_tempnam( 'aiwm-log' );
+		$before = ini_set( 'error_log', $file ); // phpcs:ignore WordPress.PHP.IniSet
+		try {
+			$fn();
+		} finally {
+			ini_set( 'error_log', (string) $before ); // phpcs:ignore WordPress.PHP.IniSet
+		}
+		$lines = array_filter( explode( "\n", (string) file_get_contents( $file ) ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		wp_delete_file( $file );
+		return array_values( $lines );
+	}
+
+	/** revoke_user revokes tokens first, reports a failed statement, and on deleted_user logs one fixed line. */
+	public function test_revoke_user_fails_closed_and_logs_one_line_on_user_delete(): void {
+		global $wpdb;
+		require_once ABSPATH . 'wp-admin/includes/user.php';
+		$starts = array(
+			'tokens' => "UPDATE `{$wpdb->prefix}aiwm_tokens` t JOIN",
+			'grants' => "UPDATE `{$wpdb->prefix}aiwm_grants` SET revoked_at",
+		);
+		foreach ( $starts as $table => $start ) {
+			$user  = self::factory()->user->create( array( 'role' => 'editor', 'user_email' => "gone-$table@example.org" ) );
+			$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array() ), null );
+			$break = $this->break_query( static fn( $q ) => str_starts_with( $q, $start ) );
+			$again = null;
+			$lines = self::logged(
+				static function () use ( $user, &$again ) {
+					wp_delete_user( $user ); // Non-fatal on the hook.
+					$again = Tokens::revoke_user( $user );
+				}
+			);
+			$this->unbreak( $break );
+			$this->assertWPError( $again, "a failed $table UPDATE is reported" );
+			$this->assertNull( Tokens::validate_access( $pair['access_token'] ), "no live token after a failed $table UPDATE" );
+			$line = 'AI With Me: internal error: a deleted user\'s connections could not all be revoked.';
+			// Exact after the timestamp, so no user data; the raw lines' date and time could contain any user id.
+			$this->assertSame( array( $line, $line ), array_map( static fn( $l ) => preg_replace( '/^\[[^\]]*\] /', '', $l ), $lines ), 'one fixed line per failure' );
+		}
+
+		// Tokens before grants: when the grants UPDATE runs, the user has no live token.
+		$user  = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array() ), null );
+		$live  = null;
+		$watch = function ( $q ) use ( &$live, $wpdb, $user, $starts ) {
+			if ( null === $live && str_starts_with( $q, $starts['grants'] ) ) {
+				$live = -1;
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$live = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i t JOIN %i g ON g.id = t.grant_id WHERE g.user_id = %d AND t.revoked = 0', $wpdb->prefix . 'aiwm_tokens', $wpdb->prefix . 'aiwm_grants', $user ) );
+			}
+			return $q;
+		};
+		add_filter( 'query', $watch );
+		$this->assertSame( 1, Tokens::revoke_user( $user ) );
+		remove_filter( 'query', $watch );
+		$this->assertSame( 0, $live );
+		$this->assertNull( Tokens::validate_access( $pair['access_token'] ) );
+	}
+
+	/** A failed claim UPDATE is a 500 that revokes nothing, not reuse. */
+	public function test_a_refresh_whose_claim_fails_is_server_error_and_revokes_nothing(): void {
+		global $wpdb;
+		$p1    = $this->exchange();
+		$grant = $this->grant_of( $p1 );
+		$break = $this->break_query( static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_tokens` t JOIN `{$wpdb->prefix}aiwm_grants` g ON g.id = t.grant_id SET t.used_at" ) );
+		$reply = $this->refresh( $p1['refresh_token'] );
+		$this->unbreak( $break );
+		$this->assertSame( 500, $reply['_status'] );
+		$this->assertSame( 'server_error', $reply['error'] );
+		$this->assertNull( $this->revoked_at( $grant ), 'the grant is still live' );
+		$this->assertNotNull( Tokens::validate_access( $p1['access_token'] ) );
+
+		// The control: the same refresh token, retried with no fault, works.
+		$this->assertSame( 200, $this->refresh( $p1['refresh_token'] )['_status'] );
+	}
+
+	/** A fault counting whether the client moved on is a 500, not a quiet invalid_grant that skips the revoke. */
+	public function test_a_retry_that_cannot_count_the_used_child_is_server_error(): void {
+		global $wpdb;
+		$p1    = $this->exchange();
+		$grant = $this->grant_of( $p1 );
+		$p2    = $this->refresh( $p1['refresh_token'] );
+		$p3    = $this->refresh( $p2['refresh_token'] ); // The client moved on: a retry of $p1 is reuse.
+		$break = $this->break_query( static fn( $q ) => str_starts_with( $q, "SELECT COUNT(*) FROM `{$wpdb->prefix}aiwm_tokens` WHERE parent_id" ) );
+		$reuse = $this->refresh( $p1['refresh_token'] );
+		$this->unbreak( $break );
+		$this->assertSame( 500, $reuse['_status'] );
+		$this->assertSame( 'server_error', $reuse['error'] );
+
+		// The control: the same reuse with the count working revokes the grant.
+		$this->assertSame( 'invalid_grant', $this->refresh( $p1['refresh_token'] )['error'] );
+		$this->assertNotNull( $this->revoked_at( $grant ) );
+		$this->assertNull( Tokens::validate_access( $p3['access_token'] ) );
+	}
+
+	/** A fault revoking the lost pair's refresh token on a grace retry is a 500, and the retry after it still works. */
+	public function test_a_retry_whose_child_refresh_revoke_fails_is_server_error(): void {
+		global $wpdb;
+		$p1    = $this->exchange();
+		$grant = $this->grant_of( $p1 );
+		$this->refresh( $p1['refresh_token'] ); // The answer the client lost.
+		$break = $this->break_query( static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_tokens` SET revoked = 1 WHERE parent_id" ) && str_contains( $q, "kind = 'refresh'" ) );
+		$retry = $this->refresh( $p1['refresh_token'] );
+		$this->unbreak( $break );
+		$this->assertSame( 500, $retry['_status'] );
+		$this->assertSame( 'server_error', $retry['error'] );
+
+		// The control: the retry with the UPDATE working issues, leaving one live refresh.
+		$this->assertSame( 200, $this->refresh( $p1['refresh_token'] )['_status'] );
+		$this->assertSame( 1, $this->live_refresh_count( $grant ) );
+	}
+
+	/** A fault revoking the old access tokens is a 500 with no new pair, on a claim and on a grace retry alike. */
+	public function test_a_refresh_whose_access_revoke_fails_is_server_error_and_issues_nothing(): void {
+		global $wpdb;
+		$match = static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->prefix}aiwm_tokens` SET revoked = 1 WHERE parent_id" ) && str_contains( $q, "kind = 'access'" );
+		foreach ( array( 'claim', 'grace retry' ) as $path ) {
+			$p1    = $this->exchange();
+			$grant = $this->grant_of( $p1 );
+			$lost  = 'claim' === $path ? null : $this->refresh( $p1['refresh_token'] );
+			$break = $this->break_query( $match );
+			$count = $this->token_count();
+			$reply = $this->refresh( $p1['refresh_token'] );
+			$this->unbreak( $break );
+			$this->assertSame( 500, $reply['_status'], $path );
+			$this->assertSame( 'server_error', $reply['error'], $path );
+			$this->assertSame( $count, $this->token_count(), "no new pair on a $path" );
+			$this->assertNull( $this->row( $p1['refresh_token'] )->used_at, "the claim is released on a $path" );
+
+			// The control: the retry with the UPDATE working issues, and the old access token is dead.
+			$again = $this->refresh( $p1['refresh_token'] );
+			$this->assertSame( 200, $again['_status'], $path );
+			$this->assertSame( 1, $this->live_refresh_count( $grant ), $path );
+			if ( null !== $lost ) {
+				$this->assertNull( Tokens::validate_access( $lost['access_token'] ), $path );
+			}
+		}
+	}
+
+	/** replace() tells a fault from a missing row, and spent() answers a fault with a 500 while still revoking. */
+	public function test_a_failed_tombstone_rename_is_server_error_and_still_revokes(): void {
+		global $wpdb;
+		$rename = static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->options}` SET option_value" );
+		$code   = $this->code();
+		$c      = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
+		$grant  = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'] );
+		$break  = $this->break_query( $rename );
+		$this->assertWPError( OneTime::replace( 'code_spent', $code, array( 'grant_id' => $grant ) ) );
+		$spent = AuthCodes::spent( $code, $grant );
+		$this->unbreak( $break );
+		$this->assertWPError( $spent );
+		$this->assertSame( 'server_error', $spent->get_error_code() );
+		$this->assertSame( 500, $spent->get_error_data()['status'] );
+		$this->assertNotNull( $this->revoked_at( $grant ), 'the grant is revoked all the same' );
+
+		// Through the token endpoint: a 500, and no grant left live.
+		$break = $this->break_query( $rename );
+		$reply = $this->token( $this->exchange_params_with_code( $this->code() ) );
+		$this->unbreak( $break );
+		$this->assertSame( 500, $reply['_status'] );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertSame( '0', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE revoked_at IS NULL', $wpdb->prefix . 'aiwm_grants' ) ) );
+
+		// The control: no row matched is false, not a fault, and spent() then refuses with invalid_grant.
+		$this->assertFalse( OneTime::replace( 'code_spent', 'no-such-code', array( 'grant_id' => 1 ) ) );
+		$this->assertSame( 200, $this->exchange()['_status'] );
 	}
 
 	public function test_refresh_works_with_site_wide_cimd_limit_exhausted(): void {

@@ -92,6 +92,13 @@ class SafeFetchTest extends WP_UnitTestCase {
 		$this->assertSame( 10, $this->last_args['timeout'] );
 	}
 
+	public function test_the_user_agent_names_the_plugin_and_never_the_site(): void {
+		$this->assertNotWPError( $this->get( 'https://example.com/x.png' ) );
+		$agent = $this->last_args['user-agent'];
+		$this->assertSame( 'AI-With-Me/' . \AIWithMe\Plugin::VERSION, $agent );
+		$this->assertStringNotContainsString( wp_parse_url( home_url(), PHP_URL_HOST ), $agent );
+	}
+
 	public function test_private_link_local_and_cgnat_targets_are_never_requested(): void {
 		$bad = array(
 			'127.0.0.1',

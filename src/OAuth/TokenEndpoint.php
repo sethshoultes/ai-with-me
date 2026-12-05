@@ -48,7 +48,7 @@ final class TokenEndpoint {
 		return is_wp_error( $reply ) ? self::error( $reply ) : new WP_REST_Response( $reply, 200 );
 	}
 
-	/** POST /revoke. 200 for any token, known or not (RFC 7009 section 2.2). */
+	/** POST /revoke. 200 for any token, known or not (RFC 7009 section 2.2); 500 when its grant could not be revoked. */
 	public static function revoke( WP_REST_Request $request ): WP_REST_Response {
 		$p = self::params( $request );
 		if ( is_wp_error( $p ) ) {
@@ -61,8 +61,8 @@ final class TokenEndpoint {
 		if ( ! isset( $p['token'] ) ) {
 			return self::error( self::invalid_request( __( 'token is required.', 'ai-with-me' ) ) );
 		}
-		Tokens::revoke_token( $p['token'], $client['client_id'] );
-		return new WP_REST_Response( null, 200 );
+		$revoked = Tokens::revoke_token( $p['token'], $client['client_id'] );
+		return is_wp_error( $revoked ) ? self::error( $revoked ) : new WP_REST_Response( null, 200 );
 	}
 
 	/**
@@ -87,7 +87,15 @@ final class TokenEndpoint {
 			return new WP_Error( 'server_error', __( 'The connection could not be saved.', 'ai-with-me' ), array( 'status' => 500 ) );
 		}
 		$spent = AuthCodes::spent( $p['code'], $grant );
-		return is_wp_error( $spent ) ? $spent : Tokens::issue_pair( $grant, null );
+		if ( is_wp_error( $spent ) ) {
+			return $spent;
+		}
+		$pair = Tokens::issue_pair( $grant, null );
+		// A grant with no tokens would sit on the connections screen as a connection that never worked.
+		if ( is_wp_error( $pair ) && ! Tokens::revoke_grant( $grant ) ) {
+			error_log( 'AI With Me: internal error: a connection whose tokens could not be saved could not be revoked.' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		}
+		return $pair;
 	}
 
 	/**

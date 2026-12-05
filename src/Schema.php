@@ -98,8 +98,8 @@ final class Schema {
 			}
 		}
 		foreach ( array_keys( self::tables( $wpdb->prefix, '' ) ) as $table ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			// Case-insensitive: a server with lower_case_table_names answers in lower case.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			if ( 0 !== strcasecmp( $table, (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) ) ) {
 				return;
 			}

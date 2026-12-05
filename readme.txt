@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -41,7 +41,7 @@ AI apps that let you add your own connector. Your site needs a public https addr
 
 == Installation ==
 
-1. Install the MCP Adapter plugin, which AI With Me needs, then install and activate AI With Me. WordPress won't activate AI With Me until the adapter is installed.
+1. Install and activate the MCP Adapter plugin, which AI With Me needs. Then install and activate AI With Me. WordPress won't activate AI With Me until the adapter is active.
 2. Go to **Settings > AI connections** and copy the address on the "How to connect" line.
 3. In your AI app, add a custom connector and paste that address.
 4. The app sends you to your own site. Sign in if you aren't already, check the app's name and where it sends you back, and press **Allow**. Only allow it if you just started connecting an AI app yourself.
@@ -55,7 +55,7 @@ No. The tools that come with AI With Me cannot publish, schedule or delete anyth
 
 = Can another plugin add more? =
 
-Yes, but only if you let it. A plugin that adds tools starts switched off, and an administrator turns it on under **Settings > AI connections**. The sign-in page names the plugin that supplies each extra tool, and says in plain words what it can do, including when a tool can delete. If a plugin later swaps its provider, or a tool becomes able to delete, the app has to ask you again.
+Yes, but only if you let it. A plugin that adds tools starts switched off, and an administrator turns it on under **Settings > AI connections**. The sign-in page names the plugin that supplies each extra tool, and says in plain words what it can do, including when a tool can delete. If a plugin later swaps its provider, or a tool becomes able to delete, an app you already connected stops getting that tool. Nothing asks you about it. To use the tool again, connect the app again and read the sign-in page.
 
 = Can it change a post that is already live? =
 
@@ -91,13 +91,15 @@ It keeps a list of the apps you connected, the sign-ins you allowed, and short-l
 
 == External services ==
 
-AI With Me contacts other web addresses in two situations. It never sends your posts, your visitors' details or anything from your database.
+AI With Me contacts other web addresses only in the cases below. It never sends your posts, your visitors' details or anything from your database. Each request names the plugin and its version, and never your site's address.
 
-**An app's connection details.** When an app identifies itself with a web address instead of registering, the plugin fetches that one address, after you have signed in on your site, to read the app's name and where it may send you back. Nothing about your site is sent beyond an ordinary web request from your server, and the answer is limited to 5 KB. The plugin makes at most 10 of these requests per signed-in person every 10 minutes, and 100 an hour for the whole site, and keeps a good answer for an hour.
+**An app's connection details.** When an app identifies itself with a web address instead of registering, the plugin fetches that one address, after you have signed in on your site, to read the app's name and where it may send you back. Like any web request, this shows your server's IP address. Nothing else about your site is sent. The answer is limited to 5 KB. The plugin makes at most 10 of these requests per signed-in person every 10 minutes, and 100 an hour for the whole site, and keeps a good answer for an hour.
 
-**An image's address.** When your AI app asks it to add an image from a web address, the plugin downloads that one address from your server. It accepts only JPEG, PNG, GIF and WebP images, up to 10 MB, and gives up after 10 seconds.
+**An image's address.** When your AI app asks it to add an image from a web address, the plugin downloads that one address from your server. It accepts only JPEG, PNG, GIF and WebP images, up to 10 MB, and gives up after 10 seconds. Like any web request, this shows your server's IP address. Nothing else about your site is sent.
 
-Those addresses are chosen by your AI app and not by us. The plugin has no account, no service of its own and sends nothing to its authors.
+Those addresses are chosen by your AI app and not by us. The plugin needs no account.
+
+**Update checks.** About twice a day, the plugin asks ai-with-me.com for its newest version, and it downloads the new version from there when you update. Like any web request, this shows your server's IP address. Nothing else is sent.
 
 == For developers ==
 
@@ -121,6 +123,11 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.1.1 =
+* Safer disconnects: if a database problem stops your site from fully disconnecting an app, you now get an error instead of a success message.
+* Safer sign-in: a database problem during sign-in now shows as an error, and is never mistaken for an expired or unknown code.
+* Clean-ups for the WordPress.org plugin directory.
 
 = 0.1.0 =
 * First release. Connect an AI app to your site, and let it write drafts for you to review. It reads posts and site details, writes and edits drafts, adds images, and sets categories and tags. It cannot publish, schedule or delete.

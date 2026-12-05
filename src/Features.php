@@ -11,6 +11,7 @@
  *             'label'      => 'Notes',
  *             'consent'    => 'Save and recall notes on this site.',
  *             'tools_file' => __DIR__ . '/tools/notes.tools.json',
+ *             'store'      => array( 'topics' => 'list' ), // optional, contract 2 or later; see Store\Stores
  *             'tools'      => array(
  *                 'acme/remember' => array( 'execute_callback' => ..., 'permission_callback' => ... ),
  *             ),
@@ -26,12 +27,17 @@
 
 namespace AIWithMe;
 
+use AIWithMe\Store\Stores;
+
 defined( 'ABSPATH' ) || exit;
 
 final class Features {
 
-	/** The contract version this core knows. Changed only by adding. */
-	public const CONTRACT = 1;
+	/** The contract version this core knows. Changed only by adding. 2 added the store (`store` in register()). */
+	public const CONTRACT = 2;
+
+	/** The first contract version whose features may declare a store. */
+	public const STORE_CONTRACT = 2;
 
 	public const ACTION = 'aiwm_register_features';
 
@@ -76,7 +82,7 @@ final class Features {
 			foreach ( $defaults as $feature ) {
 				self::add( $feature, true, self::core_provider() );
 			}
-			do_action( self::ACTION );
+			do_action( self::ACTION ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- aiwm_register_features.
 		} finally {
 			self::$open = false;
 		}
@@ -176,6 +182,7 @@ final class Features {
 			// Only core's own features may start on.
 			'default_on'  => $core && ( $feature['default_on'] ?? true ),
 			'tools'       => $tools,
+			'store'       => $feature['store'] ?? null,
 		);
 		return true;
 	}
@@ -197,6 +204,16 @@ final class Features {
 			if ( ! is_string( $feature[ $key ] ?? null ) || '' === trim( $feature[ $key ] ) ) {
 				/* translators: %s: a field name. */
 				return sprintf( __( 'it has no %s.', 'ai-with-me' ), $key );
+			}
+		}
+		if ( array_key_exists( 'store', $feature ) ) {
+			if ( $contract < self::STORE_CONTRACT ) {
+				/* translators: %d: contract version. */
+				return sprintf( __( 'a store needs contract version %d or later.', 'ai-with-me' ), self::STORE_CONTRACT );
+			}
+			$problem = Stores::problem( $feature['store'] );
+			if ( null !== $problem ) {
+				return $problem;
 			}
 		}
 		if ( isset( $feature['default_on'] ) && ! is_bool( $feature['default_on'] ) ) {
@@ -360,9 +377,15 @@ final class Features {
 		return isset( self::$registered[ $name ] ) && wp_has_ability( $name ) && wp_get_ability( $name ) === self::$registered[ $name ];
 	}
 
+	/** @return array<string,string>|null The store fields feature $id declared, or null for none. */
+	public static function store_fields( string $id ): ?array {
+		return self::$features[ $id ]['store'] ?? null;
+	}
+
 	/**
-	 * The switch's key in Features::OPTION: the provider's plugin basename and the feature id, so a different plugin
-	 * registering the same id later does not inherit the switch. Null for an unknown feature.
+	 * The switch's key in Features::OPTION, and the store's scope: the provider's plugin basename and the feature id, so
+	 * a different plugin registering the same id later inherits neither the switch nor the records. Null for an unknown
+	 * feature.
 	 */
 	public static function switch_key( string $id ): ?string {
 		return isset( self::$features[ $id ] ) ? self::$features[ $id ]['provider'] . '|' . $id : null;

@@ -337,4 +337,52 @@ class UpdatesTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $this->fetches );
 		$this->assertSame( array(), $this->requested );
 	}
+
+	public function test_no_outbound_request_carries_the_site_address(): void {
+		$sent = array();
+		$spy  = function ( $pre, $args, $url ) use ( &$sent ) {
+			$sent[ $url ] = $args;
+			return $pre;
+		};
+		add_filter( 'pre_http_request', $spy, 1, 3 );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		// IP literals need no DNS; each goes through the real caller and on to the HTTP layer.
+		$manifest = 'https://93.184.216.34/updates/ai-with-me.json';
+		$image    = 'https://93.184.216.34/x.png';
+		$client   = 'https://93.184.216.34/client.json';
+
+		$this->set_fetcher( null );
+		( new Checker( array( 'k1' => $this->public ), $manifest, self::INSTALLED ) )->latest();
+		\AIWithMe\Abilities\Media::add( array( 'url' => $image ) );
+		\AIWithMe\OAuth\Cimd::resolve( $client );
+
+		$this->set_fetcher(
+			fn() => array(
+				'body' => $this->manifest,
+				'type' => 'application/json',
+			)
+		);
+		$this->zip = $this->stub_zip( '1.2.0' );
+		$payload   = $this->serve( '1.2.0', array( 'sha256' => hash( 'sha256', $this->zip ) ) );
+		$filters   = has_filter( 'http_request_args' );
+		$this->assertIsString( $this->download( $payload['package'] ) );
+		$this->assertSame( $filters, has_filter( 'http_request_args' ), 'the user-agent filter is gone after a download' );
+		$down = static fn() => new WP_Error( 'http_request_failed', 'down' );
+		add_filter( 'pre_http_request', $down, 20 );
+		$this->assertWPError( $this->download( $payload['package'] ) );
+		remove_filter( 'pre_http_request', $down, 20 );
+		$this->assertSame( $filters, has_filter( 'http_request_args' ), 'and after a failed one' );
+		remove_filter( 'pre_http_request', $spy, 1 );
+
+		$this->assertSame( array( $manifest, $image, $client, $payload['package'] ), array_keys( $sent ) );
+		$site = array( home_url(), (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		foreach ( $sent as $url => $args ) {
+			$this->assertSame( 'AI-With-Me/' . Plugin::VERSION, $args['user-agent'], $url );
+			foreach ( array_merge( array( $args['user-agent'] ), array_map( 'strval', (array) $args['headers'] ) ) as $value ) {
+				foreach ( $site as $needle ) {
+					$this->assertStringNotContainsString( $needle, $value, $url );
+				}
+			}
+		}
+	}
 }

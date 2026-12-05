@@ -23,6 +23,7 @@ use AIWithMe\OAuth\Metadata;
 use AIWithMe\OAuth\RateLimit;
 use AIWithMe\OAuth\Routes;
 use AIWithMe\OAuth\Tokens;
+use AIWithMe\Store\Stores;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -31,7 +32,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.1.0';
+	public const VERSION = '0.1.1';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */
@@ -65,6 +66,7 @@ final class Plugin {
 		Health::register();
 		add_filter( 'debug_information', array( RateLimit::class, 'debug_information' ) );
 		add_action( 'deleted_user', array( Tokens::class, 'revoke_user' ) );
+		add_action( 'deleted_user', array( Stores::class, 'purge_owner' ) );
 		add_action( self::DAILY, array( self::class, 'daily' ) );
 		add_action( 'init', array( self::class, 'schedule' ) );
 	}

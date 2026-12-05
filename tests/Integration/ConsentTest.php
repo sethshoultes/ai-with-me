@@ -471,6 +471,24 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertArrayNotHasKey( 'state', $q );
 	}
 
+	/** A fault reading the saved request is a 500, not the 403 of a request that is not there. */
+	public function test_a_decision_whose_request_cannot_be_read_is_server_error(): void {
+		global $wpdb;
+		wp_set_current_user( $this->editor );
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$break                  = static fn( $q ) => str_starts_with( $q, 'SELECT option_name, option_value FROM' ) ? 'SELECT * FROM aiwm_no_such_table_x' : $q;
+		add_filter( 'query', $break );
+		$wpdb->suppress_errors( true );
+		$r = $this->post( $post + array( 'decision' => 'allow' ), $cookies );
+		$wpdb->suppress_errors( false );
+		remove_filter( 'query', $break );
+		$this->assertSame( 500, $r->status );
+		$this->assertStringContainsString( 'server_error', $r->body );
+
+		// The control: the same decision with the read working goes through.
+		$this->assertArrayHasKey( 'code', $this->redirected( $this->post( $post + array( 'decision' => 'allow' ), $cookies ) ) );
+	}
+
 	public function test_cancel_redirects_with_access_denied(): void {
 		$q = $this->redirected( $this->decide( 'cancel' ) );
 		$this->assertSame(

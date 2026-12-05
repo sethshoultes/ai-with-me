@@ -636,6 +636,23 @@ class McpServerTest extends WP_UnitTestCase {
 		$this->assertSame( get_preview_post_link( $post ), $result['structuredContent']['preview_link'] );
 	}
 
+	public function test_a_refusal_on_a_published_post_carries_the_edit_link_to_the_client(): void {
+		$post  = self::factory()->post->create( array( 'post_status' => 'publish' ) );
+		$reply = $this->call(
+			$this->token(),
+			'ai-with-me-update-post',
+			array(
+				'post_id' => $post,
+				'title'   => 'Changed',
+			)
+		);
+		$this->assertSame( 200, $reply['status'] );
+		$result = $reply['body']['result'];
+		$this->assertTrue( $result['isError'] );
+		$text = implode( "\n", array_column( $result['content'], 'text' ) );
+		$this->assertStringContainsString( get_edit_post_link( $post, 'raw' ), $text );
+	}
+
 	public function test_mcp_route_sends_no_cache(): void {
 		foreach ( array( $this->rpc( null, 'tools/list' ), $this->rpc( $this->token(), 'tools/list' ) ) as $reply ) {
 			$this->assertStringContainsString( 'no-store', $reply['headers']['Cache-Control'] );

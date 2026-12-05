@@ -40,6 +40,7 @@ final class Checker {
 	private const CACHE_OK    = 12 * HOUR_IN_SECONDS;
 	private const CACHE_ERROR = HOUR_IN_SECONDS;
 	private const URL         = 'https://ai-with-me.com';
+	private const PACKAGES    = 'https://ai-with-me.com/updates/';
 
 	/**
 	 * Replaces the fetch in tests only, since SafeFetch cannot pin a request that never leaves the machine.
@@ -217,7 +218,19 @@ final class Checker {
 		if ( ! function_exists( 'download_url' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/file.php';
 		}
-		$file = download_url( $package, 60 );
+		// download_url takes no user-agent, so core's default, which names the site, is replaced for this one request.
+		$agent = static function ( $args, $url ) {
+			if ( is_string( $url ) && str_starts_with( $url, self::PACKAGES ) ) {
+				$args['user-agent'] = SafeFetch::user_agent();
+			}
+			return $args;
+		};
+		add_filter( 'http_request_args', $agent, PHP_INT_MAX, 2 );
+		try {
+			$file = download_url( $package, 60 );
+		} finally {
+			remove_filter( 'http_request_args', $agent, PHP_INT_MAX );
+		}
 		if ( is_wp_error( $file ) ) {
 			return $file;
 		}

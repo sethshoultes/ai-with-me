@@ -200,7 +200,10 @@ final class Consent {
 			return self::error_page( 403, 'access_denied', $expired );
 		}
 
-		$req    = OneTime::take( self::KIND, self::key( $request_id, $user_id ) );
+		$req = OneTime::take( self::KIND, self::key( $request_id, $user_id ) );
+		if ( is_wp_error( $req ) ) {
+			return self::error_page( 500, 'server_error', __( 'This request could not be read. Try again.', 'ai-with-me' ) );
+		}
 		$cookie = $cookies[ self::cookie_name( $request_id ) ] ?? null;
 		if (
 			null === $req

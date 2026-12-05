@@ -49,10 +49,16 @@ final class Write {
 			return self::not_found();
 		}
 		if ( 'post' !== $p->post_type || ! in_array( $p->post_status, self::WRITABLE_STATUSES, true ) ) {
+			// The MCP adapter passes on only the message, so the link goes in the message as well as the data.
+			$link = get_edit_post_link( $p->ID, 'raw' );
+			$link = $link ? $link : null;
 			return new WP_Error(
 				'edit_in_wordpress',
-				__( 'Only draft or pending posts can be changed here. Edit this one in WordPress.', 'ai-with-me' ),
-				array( 'edit_link' => get_edit_post_link( $p->ID, 'raw' ) ? get_edit_post_link( $p->ID, 'raw' ) : null )
+				null === $link
+					? __( 'Only draft or pending posts can be changed here. Edit this one in WordPress.', 'ai-with-me' )
+					/* translators: %s: the post's edit link. */
+					: sprintf( __( 'Only draft or pending posts can be changed here. Edit it in WordPress: %s', 'ai-with-me' ), $link ),
+				array( 'edit_link' => $link )
 			);
 		}
 		return $p;

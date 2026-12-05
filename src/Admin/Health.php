@@ -145,7 +145,7 @@ final class Health {
 			'timeout'     => 10,
 			'redirection' => 0,
 			'cookies'     => array(),
-			'sslverify'   => apply_filters( 'https_local_ssl_verify', false ),
+			'sslverify'   => apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's filter.
 		);
 	}
 
