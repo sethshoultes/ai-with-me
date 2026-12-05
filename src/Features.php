@@ -381,6 +381,7 @@ final class Features {
 	 * feature.
 	 */
 	public static function switch_key( string $id ): ?string {
+		wp_get_abilities(); // As in listed(): a request such as admin-ajax can need a feature before anything else ran the registry.
 		return isset( self::$features[ $id ] ) ? self::$features[ $id ]['provider'] . '|' . $id : null;
 	}
 

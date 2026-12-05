@@ -118,8 +118,8 @@ final class Stores {
 
 	/** The store $feature declared, through its active provider, or a store that refuses everything. */
 	public static function for( string $feature ): Store {
+		$scope  = Features::switch_key( $feature ); // First: it runs the registry, so the fields below are known.
 		$fields = Features::store_fields( $feature );
-		$scope  = Features::switch_key( $feature );
 		if ( null !== $scope && strlen( $scope ) > self::MAX_SCOPE ) {
 			/* translators: %s: feature id. */
 			return new NoStore( sprintf( __( 'The feature "%s" comes from a plugin whose path is too long to keep records for.', 'ai-with-me' ), $feature ) );
@@ -134,6 +134,20 @@ final class Stores {
 			return new NoStore( sprintf( __( 'The store chosen for "%s" is not available.', 'ai-with-me' ), $feature ) );
 		}
 		return new Checked( new $class( $scope, $fields, false ), $fields );
+	}
+
+	/**
+	 * Chooses $feature's provider, only while its active store holds none of its records: moving records between
+	 * stores is not offered, so a choice can never strand them.
+	 */
+	public static function choose( string $feature, string $provider ): bool|WP_Error {
+		$scope = Features::switch_key( $feature );
+		$held  = self::for( $feature )->count( array() );
+		if ( is_wp_error( $held ) || null === $scope || 0 !== $held || ! isset( self::$providers[ $provider ] ) ) {
+			return is_wp_error( $held ) ? $held : new WP_Error( 'aiwm_store_choose', __( 'A store can be chosen only from those installed, and only while the feature holds no records.', 'ai-with-me' ) );
+		}
+		$saved = update_option( self::OPTION, array( $scope => $provider ) + (array) get_option( self::OPTION, array() ), false );
+		return $saved || self::active( $feature ) === $provider ? true : new WP_Error( 'aiwm_store_fault', __( 'The choice of store could not be saved.', 'ai-with-me' ) );
 	}
 
 	/** Deletes a scope's records from one provider, or from every provider; returns how many. */

@@ -289,6 +289,50 @@ class StoresTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '#user 42.*the acme-posts/post_type store: its plugin is not active, so they were left$#', $logged[0] );
 	}
 
+	public function test_a_store_is_chosen_only_while_the_feature_holds_no_records(): void {
+		$this->notes_with_store();
+		$this->assertTrue( Stores::choose( 'notes', 'post_type' ) );
+		$this->assertSame( 'post_type', Stores::active( 'notes' ) );
+		$this->assertTrue( Stores::choose( 'notes', 'post_type' ), 'choosing it again changes nothing' );
+		Stores::for( 'notes' )->put( self::record( 1 ) );
+		$refused = Stores::choose( 'notes', 'tables' );
+		$this->assertWPError( $refused );
+		$this->assertSame( 'aiwm_store_choose', $refused->get_error_code() );
+		$this->assertSame( 'post_type', Stores::active( 'notes' ) );
+	}
+
+	public function test_choose_refuses_an_unknown_provider_or_feature_and_a_store_that_cannot_answer(): void {
+		$this->notes_with_store();
+		$this->assertWPError( Stores::choose( 'notes', 'acme/gone' ) );
+		$this->assertWPError( Stores::choose( 'nothing', 'post_type' ) );
+		update_option( Stores::OPTION, array( \AIWithMe\Features::switch_key( 'notes' ) => 'acme/gone' ) );
+		$this->assertWPError( Stores::choose( 'notes', 'tables' ), 'records may be in the store that is gone' );
+		$this->assertSame( 'acme/gone', Stores::active( 'notes' ) );
+	}
+
+	public function test_a_choice_that_cannot_be_saved_is_an_error(): void {
+		$this->notes_with_store();
+		add_filter( 'pre_update_option_' . Stores::OPTION, static fn( $value, $old ) => $old, 10, 2 );
+		$this->assertWPError( Stores::choose( 'notes', 'post_type' ) );
+		remove_all_filters( 'pre_update_option_' . Stores::OPTION );
+		$this->assertSame( 'tables', Stores::active( 'notes' ) );
+	}
+
+	/**
+	 * A request such as admin-ajax can need a feature before anything else ran the abilities registry.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_a_feature_is_found_before_the_abilities_registry_has_run(): void {
+		$fired = new ReflectionProperty( \AIWithMe\Features::class, 'fired' );
+		$fired->setAccessible( true );
+		$this->assertFalse( $fired->getValue(), 'this request has not touched the registry' );
+		self::activate_plugin( 'example-addon' );
+		add_action( 'aiwm_register_features', static fn() => aiwm_test_example_addon_register( self::addon_feature( array( 'store' => array( 'topics' => 'list' ) ) ) ) );
+		$this->assertSame( 0, Stores::for( 'notes' )->count( array() ) );
+	}
+
 	public function test_with_no_provider_purge_is_an_error_not_zero(): void {
 		self::stores( 'providers', array() );
 		$this->assertWPError( Stores::purge( 'a/a.php|notes' ) );

@@ -14,6 +14,7 @@ foreach ( array( 'tokens', 'grants', 'clients', 'records', 'record_fields' ) as 
 }
 delete_option( 'aiwm_schema_version' );
 delete_option( 'aiwm_features' ); // The feature switches.
+delete_option( 'aiwm_stores' ); // Each feature's chosen store.
 delete_option( 'aiwm_update_floor' ); // The highest update version ever verified.
 delete_metadata( 'user', 0, 'aiwm_revoked_at', '', true ); // When each user's connections were revoked for a password change.
 // Rate-limit counters, pending consent requests and authorization codes, and cached client metadata documents
