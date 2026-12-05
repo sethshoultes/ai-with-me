@@ -170,6 +170,11 @@ class StoresTest extends WP_UnitTestCase {
 		$this->assertWPError( Stores::purge( 'notes' ) );
 	}
 
+	public function test_a_scope_longer_than_the_providers_can_key_is_refused(): void {
+		$this->assertWPError( Stores::purge( str_repeat( 'a', Stores::MAX_SCOPE - 5 ) . '/a.php|notes' ) );
+		$this->assertIsInt( Stores::purge( str_repeat( 'a', Stores::MAX_SCOPE - 12 ) . '/a.php|notes' ) );
+	}
+
 	public function test_with_no_provider_purge_is_an_error_not_zero(): void {
 		self::stores( 'providers', array() );
 		$this->assertWPError( Stores::purge( 'a/a.php|notes' ) );

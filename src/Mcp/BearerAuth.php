@@ -26,6 +26,14 @@ final class BearerAuth {
 	 */
 	private static ?int $listed_grant = null;
 
+	/** @var array{grant_id: int, client_name: string}|null Set on each signed-in pass, cleared on any other. */
+	private static ?array $connection = null;
+
+	/** @return array{grant_id: int, client_name: string}|null What Connection::current() reports. */
+	public static function connection(): ?array {
+		return self::$connection;
+	}
+
 	/** The bearer token in a request, or null. Only the Bearer scheme is read. */
 	public static function token_from( WP_REST_Request $r ): ?string {
 		$header = $r->get_header( 'authorization' );
@@ -67,6 +75,12 @@ final class BearerAuth {
 			if ( ! $signed ) {
 				wp_set_current_user( 0 );
 			}
+			// The route runs this check several times per request (the dispatch, then the Allow header); each pass
+			// leaves the connection matching what it signed in, or none.
+			self::$connection = $signed ? array(
+				'grant_id'    => $access->grant_id,
+				'client_name' => $access->client_name,
+			) : null;
 		}
 		if ( $signed ) {
 			return true;

@@ -381,7 +381,7 @@ class ClientsTest extends WP_UnitTestCase {
 			$col = $wpdb->get_row( "SHOW FULL COLUMNS FROM {$wpdb->prefix}aiwm_{$t} WHERE Field = 'client_id'", ARRAY_A ); // phpcs:ignore WordPress.DB
 			$this->assertSame( 'ascii_bin', $col['Collation'], $t );
 		}
-		$this->assertSame( 2, (int) get_option( 'aiwm_schema_version' ) );
+		$this->assertSame( Schema::VERSION, (int) get_option( 'aiwm_schema_version' ) );
 	}
 
 	public function test_prune_removes_day_old_clients_that_never_got_a_grant(): void {

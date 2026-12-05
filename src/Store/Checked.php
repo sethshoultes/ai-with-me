@@ -16,10 +16,21 @@ final class Checked implements Store {
 
 	public const MAX_LIMIT = 1000;
 
+	public const MAX_WORDS = 10;
+
+	/** The longest string field value or list item: what the tables provider can index. */
+	public const MAX_VALUE = 191;
+
 	private const TIME = '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D';
 
 	/** @param array<string,string> $fields Declared fields, name => type. */
 	public function __construct( private readonly Provider $inner, private readonly array $fields ) {}
+
+	/** A real UTC date and time in `Y-m-d H:i:s`, not just its shape. */
+	private static function is_time( string $t ): bool {
+		$d = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $t, new \DateTimeZone( 'UTC' ) );
+		return 1 === preg_match( self::TIME, $t ) && false !== $d && $d->format( 'Y-m-d H:i:s' ) === $t;
+	}
 
 	/** The first thing wrong with $r, or null. */
 	public function problem( Record $r ): ?string {
@@ -29,7 +40,7 @@ final class Checked implements Store {
 		if ( $r->owner < 1 ) {
 			return 'owner is not a user id';
 		}
-		if ( 1 !== preg_match( self::TIME, $r->created ) || 1 !== preg_match( self::TIME, $r->updated ) ) {
+		if ( ! self::is_time( $r->created ) || ! self::is_time( $r->updated ) ) {
 			return 'created and updated must be UTC Y-m-d H:i:s';
 		}
 		foreach ( $r->fields as $name => $value ) {
@@ -44,16 +55,16 @@ final class Checked implements Store {
 	private function value_problem( string $name, mixed $value ): ?string {
 		$type = $this->fields[ $name ] ?? null;
 		$ok   = match ( $type ) {
-			'string' => is_string( $value ),
+			'string' => is_string( $value ) && mb_strlen( $value ) <= self::MAX_VALUE,
 			'int'    => is_int( $value ),
 			'bool'   => is_bool( $value ),
-			'list'   => is_array( $value ) && array_is_list( $value ) && array() === array_filter( $value, static fn( $v ) => ! is_string( $v ) ),
+			'list'   => is_array( $value ) && array_is_list( $value ) && array() === array_filter( $value, static fn( $v ) => ! is_string( $v ) || mb_strlen( $v ) > self::MAX_VALUE ),
 			default  => false,
 		};
 		if ( null === $type ) {
 			return "{$name} is not a declared field";
 		}
-		return $ok ? null : "{$name} is not a {$type}";
+		return $ok ? null : "{$name} is not a {$type} (strings at most " . self::MAX_VALUE . ' characters)';
 	}
 
 	/** The first thing wrong with a filter, or null. */
@@ -62,7 +73,8 @@ final class Checked implements Store {
 			if ( 'owner' === $key ) {
 				$problem = is_int( $value ) ? null : 'owner is not an int';
 			} elseif ( 'text' === $key ) {
-				$problem = is_string( $value ) && '' !== trim( $value ) ? null : 'text is empty';
+				$words   = is_string( $value ) ? preg_split( '/\s+/', trim( $value ), -1, PREG_SPLIT_NO_EMPTY ) : array();
+				$problem = array() === $words ? 'text is empty' : ( count( $words ) > self::MAX_WORDS ? 'text has more than ' . self::MAX_WORDS . ' words' : null );
 			} elseif ( 'not' === $key ) {
 				$problem = $this->not_problem( $value );
 			} elseif ( 'or' === $key ) {

@@ -96,7 +96,7 @@ final class Tokens {
 	 * revoked grant. abilities is the names served now from the stored approvals (Features::served_names()). With
 	 * $stamp, stamps the grant's last_used at most once a minute; without it, writes nothing.
 	 *
-	 * @return object{grant_id: int, user_id: int, client_id: string, abilities: string[]}|null
+	 * @return object{grant_id: int, user_id: int, client_id: string, client_name: string, abilities: string[]}|null
 	 */
 	public static function validate_access( string $token, bool $stamp = true ): ?object {
 		global $wpdb;
@@ -104,7 +104,7 @@ final class Tokens {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				"SELECT g.id, g.user_id, g.client_id, g.abilities FROM %i t JOIN %i g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = 'access' AND t.revoked = 0 AND t.expires_at > %s AND g.revoked_at IS NULL",
+				"SELECT g.id, g.user_id, g.client_id, g.client_name, g.abilities FROM %i t JOIN %i g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = 'access' AND t.revoked = 0 AND t.expires_at > %s AND g.revoked_at IS NULL",
 				self::tokens(),
 				self::grants(),
 				hash( 'sha256', $token ),
@@ -120,10 +120,11 @@ final class Tokens {
 		}
 		$abilities = json_decode( (string) $row->abilities, true );
 		return (object) array(
-			'grant_id'  => (int) $row->id,
-			'user_id'   => (int) $row->user_id,
-			'client_id' => (string) $row->client_id,
-			'abilities' => is_array( $abilities ) ? Features::served_names( $abilities ) : array(),
+			'grant_id'    => (int) $row->id,
+			'user_id'     => (int) $row->user_id,
+			'client_id'   => (string) $row->client_id,
+			'client_name' => (string) $row->client_name,
+			'abilities'   => is_array( $abilities ) ? Features::served_names( $abilities ) : array(),
 		);
 	}
 

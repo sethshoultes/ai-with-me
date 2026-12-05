@@ -9,7 +9,7 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 global $wpdb;
 
-foreach ( array( 'tokens', 'grants', 'clients' ) as $aiwm_table ) {
+foreach ( array( 'tokens', 'grants', 'clients', 'records', 'record_fields' ) as $aiwm_table ) {
 	$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $wpdb->prefix . 'aiwm_' . $aiwm_table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 }
 delete_option( 'aiwm_schema_version' );

@@ -31,8 +31,8 @@ final class Stores {
 	/** Names a feature may not declare: the owner is the record's own, and the rest are filter keys or record columns. */
 	private const RESERVED = array( 'owner', 'text', 'not', 'or', 'id', 'body', 'created', 'updated' );
 
-	/** @var array<string,class-string<Provider>> Provider name => class. Each provider adds itself here (Tasks 4, 5). */
-	private static array $providers = array();
+	/** @var array<string,class-string<Provider>> Provider name => class. */
+	private static array $providers = array( 'tables' => TablesStore::class );
 
 	/**
 	 * The first thing wrong with a store declaration, or null. Features calls it for register()'s `store` key.
@@ -60,6 +60,9 @@ final class Stores {
 	}
 
 	/** The scope a plugin's feature keeps its records under, for uninstall, when the feature is no longer registered. */
+	/** The longest scope the providers can key: the tables' scope column. */
+	public const MAX_SCOPE = 191;
+
 	public static function scope( string $plugin_file, string $feature ): string {
 		return plugin_basename( $plugin_file ) . '|' . $feature;
 	}
@@ -75,6 +78,10 @@ final class Stores {
 	public static function for( string $feature ): Store {
 		$fields = Features::store_fields( $feature );
 		$scope  = Features::switch_key( $feature );
+		if ( null !== $scope && strlen( $scope ) > self::MAX_SCOPE ) {
+			/* translators: %s: feature id. */
+			return new NoStore( sprintf( __( 'The feature "%s" comes from a plugin whose path is too long to keep records for.', 'ai-with-me' ), $feature ) );
+		}
 		if ( null === $fields || null === $scope ) {
 			/* translators: %s: feature id. */
 			return new NoStore( sprintf( __( 'The feature "%s" declared no store.', 'ai-with-me' ), $feature ) );
@@ -89,7 +96,7 @@ final class Stores {
 
 	/** Deletes a scope's records from one provider, or from every provider; returns how many. */
 	public static function purge( string $scope, ?string $provider = null ): int|WP_Error {
-		if ( 1 !== preg_match( '/^[^|]+\|[a-z0-9-]+$/D', $scope ) ) {
+		if ( strlen( $scope ) > self::MAX_SCOPE || 1 !== preg_match( '/^[^|]+\|[a-z0-9-]+$/D', $scope ) ) {
 			return new WP_Error( 'aiwm_store_invalid', __( 'A scope is a plugin basename, a "|" and a feature id.', 'ai-with-me' ) );
 		}
 		if ( array() === self::$providers || ( null !== $provider && ! isset( self::$providers[ $provider ] ) ) ) {

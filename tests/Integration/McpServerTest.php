@@ -9,6 +9,7 @@
  * @package AIWithMe
  */
 
+use AIWithMe\Connection;
 use AIWithMe\Features;
 use AIWithMe\Mcp\BearerAuth;
 use AIWithMe\Mcp\Server;
@@ -52,6 +53,8 @@ class McpServerTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		$this->restore_registry();
+		// One test process serves many requests; each real request starts with no connection.
+		( new ReflectionProperty( BearerAuth::class, 'connection' ) )->setValue( null, null );
 		$_SERVER = $this->server_before;
 		$_GET    = array();
 		unset( $GLOBALS['HTTP_RAW_POST_DATA'] );
@@ -615,6 +618,77 @@ class McpServerTest extends WP_UnitTestCase {
 		$request->set_header( 'Authorization', 'Bearer ' . $listed );
 		$this->assertTrue( BearerAuth::transport_permission( $request ) );
 		$this->assertSame( $this->editor, get_current_user_id() );
+	}
+
+	public function test_connection_is_the_tokens_grant_and_client_name(): void {
+		$seen  = array();
+		$tools = array(
+			'acme/remember' => array(
+				'execute_callback'    => static function () use ( &$seen ) {
+					$seen[] = Connection::current();
+					return array();
+				},
+				'permission_callback' => static fn() => true,
+			),
+			'acme/forget'   => self::handlers(),
+		);
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'tools' => $tools ) ) ) );
+		$this->switch_feature( 'notes', true );
+		$token = $this->token();
+		$grant = Tokens::validate_access( $token, false )->grant_id;
+
+		// The full route: the dispatch and the Allow header each run the permission check before the tool does.
+		$this->assertFalse( $this->call( $token, 'acme-remember' )['body']['result']['isError'] );
+		$this->assertSame(
+			array(
+				array(
+					'grant_id'    => $grant,
+					'client_name' => 'Example App',
+				),
+			),
+			$seen
+		);
+	}
+
+	public function test_connection_is_null_in_process(): void {
+		$this->assertNull( Connection::current() );
+		$seen  = 'unset';
+		$tools = array(
+			'acme/remember' => array(
+				'execute_callback'    => static function () use ( &$seen ) {
+					$seen = Connection::current();
+					return array();
+				},
+				'permission_callback' => static fn() => true,
+			),
+			'acme/forget'   => self::handlers(),
+		);
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'tools' => $tools ) ) ) );
+		wp_set_current_user( $this->editor );
+		wp_get_ability( 'acme/remember' )->execute( array() );
+		$this->assertNull( $seen );
+	}
+
+	public function test_connection_is_null_after_a_refused_token(): void {
+		$listed = $this->token();
+		$other  = $this->token( null, self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $listed;
+		BearerAuth::peek_grant_abilities();
+		$request = new WP_REST_Request( 'POST', self::ROUTE );
+		$request->set_header( 'Authorization', 'Bearer ' . $listed );
+		$this->assertTrue( BearerAuth::transport_permission( $request ) );
+		$this->assertSame( Tokens::validate_access( $listed, false )->grant_id, Connection::current()['grant_id'] );
+
+		$request->set_header( 'Authorization', 'Bearer ' . $other );
+		$this->assertWPError( BearerAuth::transport_permission( $request ) );
+		$this->assertNull( Connection::current() );
+	}
+
+	public function test_connection_cannot_be_set_from_outside(): void {
+		$public = static fn( string $class ) => array_map( static fn( $m ) => $m->getName(), ( new ReflectionClass( $class ) )->getMethods( ReflectionMethod::IS_PUBLIC ) );
+		$this->assertSame( array( 'current' ), $public( Connection::class ) );
+		$this->assertTrue( ( new ReflectionProperty( BearerAuth::class, 'connection' ) )->isPrivate() );
+		$this->assertNotContains( 'set_connection', $public( BearerAuth::class ) );
 	}
 
 	public function test_tools_call_create_post_returns_edit_and_preview_links(): void {

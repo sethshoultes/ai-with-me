@@ -33,7 +33,7 @@ class Aiwm_Memory_Store implements Provider {
 		foreach ( $where as $key => $value ) {
 			$ok = match ( $key ) {
 				'owner' => $r->owner === $value,
-				'text'  => str_contains( $r->body, $value ),
+				'text'  => array() === array_filter( preg_split( '/\s+/', trim( $value ) ), static fn( $w ) => ! str_contains( mb_strtolower( $r->body ), mb_strtolower( $w ) ) ),
 				'not'   => ! self::matches( $r, $value ),
 				'or'    => array() !== array_filter( $value, static fn( $w ) => self::matches( $r, $w ) ),
 				default => is_array( $r->fields[ $key ] ?? null )
