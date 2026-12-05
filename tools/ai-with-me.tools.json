@@ -1,0 +1,829 @@
+{
+	"version": 1,
+	"features": [
+		"read",
+		"drafts",
+		"images",
+		"terms"
+	],
+	"tools": [
+		{
+			"name": "ai-with-me/site-info",
+			"feature": "read",
+			"label": "Site info",
+			"description": "Returns the site name, description, address, time zone, language, its categories, its 100 most used tags, who you are signed in as, and this plugin's version, feature contract version and switched-on features. Call this first to learn the site. If categories or tags could not be read, that field is left out.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {}
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string"
+					},
+					"url": {
+						"type": "string"
+					},
+					"timezone": {
+						"type": "string"
+					},
+					"language": {
+						"type": "string"
+					},
+					"categories": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"id": {
+									"type": "integer"
+								},
+								"name": {
+									"type": "string"
+								},
+								"slug": {
+									"type": "string"
+								},
+								"count": {
+									"type": "integer"
+								}
+							}
+						}
+					},
+					"tags": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"id": {
+									"type": "integer"
+								},
+								"name": {
+									"type": "string"
+								},
+								"slug": {
+									"type": "string"
+								},
+								"count": {
+									"type": "integer"
+								}
+							}
+						}
+					},
+					"you": {
+						"type": "object",
+						"additionalProperties": false,
+						"properties": {
+							"id": {
+								"type": "integer"
+							},
+							"display_name": {
+								"type": "string"
+							}
+						}
+					},
+					"plugin": {
+						"type": "object",
+						"additionalProperties": false,
+						"properties": {
+							"version": {
+								"type": "string"
+							},
+							"contract": {
+								"type": "integer"
+							},
+							"features": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						}
+					}
+				}
+			},
+			"annotations": {
+				"readonly": true,
+				"destructive": false,
+				"idempotent": true
+			}
+		},
+		{
+			"name": "ai-with-me/list-posts",
+			"feature": "read",
+			"label": "List posts",
+			"description": "Lists posts you may read, newest first, without their content. Filter by status or search words. Use get-post for one post's content.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"status": {
+						"type": "string",
+						"enum": [
+							"any",
+							"publish",
+							"draft",
+							"pending",
+							"private",
+							"future"
+						],
+						"default": "any"
+					},
+					"search": {
+						"type": "string"
+					},
+					"per_page": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 50,
+						"default": 10
+					},
+					"page": {
+						"type": "integer",
+						"minimum": 1,
+						"default": 1
+					}
+				}
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"id": {
+									"type": "integer"
+								},
+								"title": {
+									"type": "string"
+								},
+								"status": {
+									"type": "string"
+								},
+								"live": {
+									"type": "boolean"
+								},
+								"date": {
+									"type": "string"
+								},
+								"modified": {
+									"type": "string"
+								},
+								"date_gmt": {
+									"type": [
+										"string",
+										"null"
+									]
+								},
+								"modified_gmt": {
+									"type": [
+										"string",
+										"null"
+									]
+								},
+								"link": {
+									"type": "string"
+								},
+								"edit_link": {
+									"type": [
+										"string",
+										"null"
+									]
+								},
+								"preview_link": {
+									"type": [
+										"string",
+										"null"
+									]
+								},
+								"author": {
+									"type": "string"
+								},
+								"categories": {
+									"type": "array",
+									"items": {
+										"type": "integer"
+									}
+								},
+								"tags": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
+								},
+								"featured_image": {
+									"type": [
+										"integer",
+										"null"
+									]
+								},
+								"password_protected": {
+									"type": "boolean"
+								}
+							}
+						}
+					},
+					"total": {
+						"type": "integer"
+					},
+					"page": {
+						"type": "integer"
+					}
+				}
+			},
+			"annotations": {
+				"readonly": true,
+				"destructive": false,
+				"idempotent": true
+			}
+		},
+		{
+			"name": "ai-with-me/get-post",
+			"feature": "read",
+			"label": "Get post",
+			"description": "Returns one post with its content and excerpt. Only posts you may read; pages and media are not available. If its categories or tags could not be read, that field is left out.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"post_id": {
+						"type": "integer",
+						"minimum": 1
+					}
+				},
+				"required": [
+					"post_id"
+				]
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string"
+					},
+					"live": {
+						"type": "boolean"
+					},
+					"date": {
+						"type": "string"
+					},
+					"modified": {
+						"type": "string"
+					},
+					"date_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"modified_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"link": {
+						"type": "string"
+					},
+					"edit_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"preview_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"author": {
+						"type": "string"
+					},
+					"categories": {
+						"type": "array",
+						"items": {
+							"type": "integer"
+						}
+					},
+					"tags": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"featured_image": {
+						"type": [
+							"integer",
+							"null"
+						]
+					},
+					"password_protected": {
+						"type": "boolean"
+					},
+					"content": {
+						"type": "string"
+					},
+					"excerpt": {
+						"type": "string"
+					}
+				}
+			},
+			"annotations": {
+				"readonly": true,
+				"destructive": false,
+				"idempotent": true
+			}
+		},
+		{
+			"name": "ai-with-me/create-post",
+			"feature": "drafts",
+			"label": "Create draft post",
+			"description": "Creates a new draft post from Markdown. It is never published: the result has an edit_link and a preview_link, and the person publishes it in WordPress.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"title": {
+						"type": "string"
+					},
+					"markdown": {
+						"type": "string"
+					},
+					"excerpt": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"title",
+					"markdown"
+				]
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string"
+					},
+					"live": {
+						"type": "boolean"
+					},
+					"date": {
+						"type": "string"
+					},
+					"modified": {
+						"type": "string"
+					},
+					"date_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"modified_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"link": {
+						"type": "string"
+					},
+					"edit_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"preview_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"author": {
+						"type": "string"
+					},
+					"categories": {
+						"type": "array",
+						"items": {
+							"type": "integer"
+						}
+					},
+					"tags": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"featured_image": {
+						"type": [
+							"integer",
+							"null"
+						]
+					},
+					"password_protected": {
+						"type": "boolean"
+					},
+					"next_step": {
+						"type": "string"
+					}
+				}
+			},
+			"annotations": {
+				"readonly": false,
+				"destructive": false,
+				"idempotent": false
+			}
+		},
+		{
+			"name": "ai-with-me/update-post",
+			"feature": "drafts",
+			"label": "Update draft post",
+			"description": "Replaces the title, content or excerpt of a draft or pending post you may edit. Content is Markdown. It overwrites the draft, but every update keeps a revision. Published, scheduled, private and trashed posts are refused with an edit_link.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"post_id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"title": {
+						"type": "string"
+					},
+					"markdown": {
+						"type": "string"
+					},
+					"excerpt": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"post_id"
+				]
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string"
+					},
+					"live": {
+						"type": "boolean"
+					},
+					"date": {
+						"type": "string"
+					},
+					"modified": {
+						"type": "string"
+					},
+					"date_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"modified_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"link": {
+						"type": "string"
+					},
+					"edit_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"preview_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"author": {
+						"type": "string"
+					},
+					"categories": {
+						"type": "array",
+						"items": {
+							"type": "integer"
+						}
+					},
+					"tags": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"featured_image": {
+						"type": [
+							"integer",
+							"null"
+						]
+					},
+					"password_protected": {
+						"type": "boolean"
+					},
+					"next_step": {
+						"type": "string"
+					}
+				}
+			},
+			"annotations": {
+				"readonly": false,
+				"destructive": true,
+				"idempotent": true
+			}
+		},
+		{
+			"name": "ai-with-me/set-terms",
+			"feature": "terms",
+			"label": "Set post terms",
+			"description": "Replaces the categories and tags of a draft or pending post, by name. Missing terms are created only if you may manage categories; otherwise the call is refused and nothing changes.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"post_id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"categories": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"maxItems": 50
+					},
+					"tags": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"maxItems": 50
+					}
+				},
+				"required": [
+					"post_id"
+				]
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string"
+					},
+					"live": {
+						"type": "boolean"
+					},
+					"date": {
+						"type": "string"
+					},
+					"modified": {
+						"type": "string"
+					},
+					"date_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"modified_gmt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"link": {
+						"type": "string"
+					},
+					"edit_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"preview_link": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"author": {
+						"type": "string"
+					},
+					"categories": {
+						"type": "array",
+						"items": {
+							"type": "integer"
+						}
+					},
+					"tags": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"featured_image": {
+						"type": [
+							"integer",
+							"null"
+						]
+					},
+					"password_protected": {
+						"type": "boolean"
+					},
+					"next_step": {
+						"type": "string"
+					}
+				}
+			},
+			"annotations": {
+				"readonly": false,
+				"destructive": true,
+				"idempotent": true
+			}
+		},
+		{
+			"name": "ai-with-me/add-image",
+			"feature": "images",
+			"label": "Add image",
+			"description": "Adds one image (JPEG, PNG, GIF or WebP, at most 10 MB) to the Media Library, from a public https link to the image itself or as base64 with a filename. The link must be the image's direct address; a link that redirects fails. Optionally attach it to a draft or pending post you may edit, and make it that post's featured image. The file is at a public uploads address as soon as it is added, even while the post is a draft.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"url": {
+						"type": "string",
+						"maxLength": 2000
+					},
+					"data_base64": {
+						"type": "string"
+					},
+					"filename": {
+						"type": "string",
+						"maxLength": 255
+					},
+					"alt": {
+						"type": "string",
+						"maxLength": 500
+					},
+					"post_id": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"featured": {
+						"type": "boolean",
+						"default": false
+					}
+				}
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "integer"
+					},
+					"url": {
+						"type": "string"
+					},
+					"alt": {
+						"type": "string"
+					},
+					"mime": {
+						"type": "string"
+					},
+					"featured": {
+						"type": "boolean"
+					},
+					"post": {
+						"type": "object",
+						"additionalProperties": false,
+						"properties": {
+							"id": {
+								"type": "integer"
+							},
+							"title": {
+								"type": "string"
+							},
+							"status": {
+								"type": "string"
+							},
+							"live": {
+								"type": "boolean"
+							},
+							"date": {
+								"type": "string"
+							},
+							"modified": {
+								"type": "string"
+							},
+							"date_gmt": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"modified_gmt": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"link": {
+								"type": "string"
+							},
+							"edit_link": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"preview_link": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"author": {
+								"type": "string"
+							},
+							"categories": {
+								"type": "array",
+								"items": {
+									"type": "integer"
+								}
+							},
+							"tags": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"featured_image": {
+								"type": [
+									"integer",
+									"null"
+								]
+							},
+							"password_protected": {
+								"type": "boolean"
+							}
+						}
+					}
+				}
+			},
+			"annotations": {
+				"readonly": false,
+				"destructive": false,
+				"idempotent": false
+			}
+		}
+	]
+}

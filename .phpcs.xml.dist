@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<ruleset name="AI With Me">
+	<file>ai-with-me.php</file>
+	<file>uninstall.php</file>
+	<file>src</file>
+	<arg name="extensions" value="php"/>
+	<config name="testVersion" value="8.1-"/>
+	<rule ref="WordPress-Core"/>
+	<rule ref="WordPress.WP.I18n">
+		<properties>
+			<property name="text_domain" type="array">
+				<element value="ai-with-me"/>
+			</property>
+		</properties>
+	</rule>
+	<rule ref="WordPress.Files.FileName">
+		<exclude-pattern>src/*</exclude-pattern>
+	</rule>
+</ruleset>
