@@ -35,7 +35,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.4.0';
+	public const VERSION = '0.4.4';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */
@@ -62,6 +62,7 @@ final class Plugin {
 		add_action( 'parse_request', array( Steps::class, 'serve' ), 1 );
 		add_action( 'rest_api_init', array( Routes::class, 'register' ) );
 		add_action( 'mcp_adapter_init', array( Server::class, 'create' ) );
+		add_filter( 'mcp_adapter_create_default_server', '__return_false' );
 		add_filter( 'mcp_adapter_initialize_response', array( Server::class, 'initialize_response' ), 10, 3 );
 		add_filter( 'rest_post_dispatch', array( BearerAuth::class, 'challenge' ), 10, 3 );
 		add_filter( 'rest_post_dispatch', array( BearerAuth::class, 'end' ), PHP_INT_MAX, 3 );
@@ -86,9 +87,7 @@ final class Plugin {
 		return dirname( self::FILE ) . '/tools/ai-with-me.tools.json';
 	}
 
-	/**
-	 * Core's default features, registered through the same contract an add-on uses.
-	 */
+	/** Core's default features, registered through the same contract an add-on uses. */
 	public static function default_features(): array {
 		$can  = array(
 			'permission_callback' => static fn() => current_user_can( 'edit_posts' ),
@@ -139,7 +138,7 @@ final class Plugin {
 			$base + array(
 				'id'      => 'publish',
 				'label'   => __( 'Publishing', 'ai-with-me' ),
-				'consent' => __( 'Publish, schedule and unpublish your own posts, when what this app may do includes publishing. Every post it publishes is listed with an undo.', 'ai-with-me' ),
+				'consent' => __( 'Publish, schedule and unpublish your own posts. Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish next to the app. Every post it publishes is listed with an undo.', 'ai-with-me' ),
 				'tools'   => array(
 					Publish::PUBLISH_NAME   => array( 'execute_callback' => array( Publish::class, 'publish' ) ) + $can,
 					Publish::UNPUBLISH_NAME => array( 'execute_callback' => array( Publish::class, 'unpublish' ) ) + $can,

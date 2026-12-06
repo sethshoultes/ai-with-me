@@ -23,7 +23,7 @@ final class Steps {
 	private const FALLBACK = 'other';
 
 	/**
-	 * Slug => name, the three steps, the one-line hint the first-run page shows (null: not on that page), and an
+	 * Slug => name, A to Z with Other last, the three steps, the one-line hint the first-run page shows (null: not on that page), and an
 	 * optional note shown under the steps. A step that only works on the web says "(on the web)"; `text` in backticks
 	 * shows as code.
 	 *
@@ -33,34 +33,16 @@ final class Steps {
 		$paste = __( 'Paste the address below.', 'ai-with-me' );
 		$allow = __( "Sign in to this site and you'll see an Allow screen.", 'ai-with-me' );
 		return array(
-			'muse'        => array(
-				'name'  => 'Muse',
-				/* translators: %s: the connector address. */
-				'steps' => array( sprintf( __( 'In Muse, ask: "Create a custom connector for %s"', 'ai-with-me' ), Server::url() ), __( "Muse opens this site: sign in and you'll see an Allow screen.", 'ai-with-me' ), __( 'Pick what Muse may do. Done.', 'ai-with-me' ) ),
-				'hint'  => __( 'Connectors, then Add custom connector.', 'ai-with-me' ),
-				'note'  => __( "Meta's AI app.", 'ai-with-me' ),
+			'chatgpt'     => array(
+				'name'  => 'ChatGPT',
+				'steps' => array( __( 'In ChatGPT (on the web), open Settings, then Apps and Connectors, turn on Developer mode, then Create.', 'ai-with-me' ), $paste, $allow ),
+				'hint'  => __( 'On the web: Settings, then Apps and Connectors, with Developer mode on, then Create.', 'ai-with-me' ),
 			),
 			'claude'      => array(
 				'name'  => 'Claude',
 				'steps' => array( __( 'In Claude on the web or desktop, open Settings, then Connectors, then Add custom connector.', 'ai-with-me' ), $paste, $allow ),
 				'hint'  => __( 'On the web or desktop: Settings, then Connectors, then Add custom connector.', 'ai-with-me' ),
 				'note'  => __( "Anthropic's AI app, on the web, desktop and phone. Once added on the web, it shows in the phone app.", 'ai-with-me' ),
-			),
-			'chatgpt'     => array(
-				'name'  => 'ChatGPT',
-				'steps' => array( __( 'In ChatGPT (on the web), open Settings, then Apps and Connectors, turn on Developer mode, then Create.', 'ai-with-me' ), $paste, $allow ),
-				'hint'  => __( 'On the web: Settings, then Apps and Connectors, with Developer mode on, then Create.', 'ai-with-me' ),
-			),
-			'grok'        => array(
-				'name'  => 'Grok',
-				'steps' => array( __( 'On grok.com (on the web), open Connectors, then New Connector, then Custom.', 'ai-with-me' ), $paste, $allow ),
-				'hint'  => null,
-			),
-			'gemini'      => array(
-				'name'  => 'Gemini',
-				'steps' => array( __( 'On gemini.google.com, open Apps, then add a custom app with the address below.', 'ai-with-me' ), $allow, __( 'Pick what Gemini may do. Done.', 'ai-with-me' ) ),
-				'hint'  => null,
-				'note'  => __( 'Web only; then it works in the Gemini phone app.', 'ai-with-me' ),
 			),
 			'claude-code' => array(
 				'name'  => 'Claude Code',
@@ -75,6 +57,23 @@ final class Steps {
 				'steps' => array( sprintf( __( 'In a terminal, run: `codex mcp add ai-with-me --url %s`', 'ai-with-me' ), Server::url() ), __( "Run `codex mcp login ai-with-me`. A browser opens this site: sign in and you'll see an Allow screen.", 'ai-with-me' ), __( 'Pick what Codex may do. Done.', 'ai-with-me' ) ),
 				'hint'  => null,
 				'note'  => __( "OpenAI's coding tool, in a terminal.", 'ai-with-me' ),
+			),
+			'gemini'      => array(
+				'name'  => 'Gemini',
+				'steps' => array( __( 'On gemini.google.com, open Apps, then add a custom app with the address below.', 'ai-with-me' ), $allow, __( 'Pick what Gemini may do. Done.', 'ai-with-me' ) ),
+				'hint'  => null,
+				'note'  => __( 'Web only; then it works in the Gemini phone app.', 'ai-with-me' ),
+			),
+			'grok'        => array(
+				'name'  => 'Grok',
+				'steps' => array( __( 'On grok.com (on the web), open Connectors, then New Connector, then Custom.', 'ai-with-me' ), $paste, $allow ),
+				'hint'  => null,
+			),
+			'muse'        => array(
+				'name'  => 'Muse',
+				/* translators: %s: the connector address. */
+				'steps' => array( sprintf( __( 'In Muse, ask: "Create a custom connector for %s"', 'ai-with-me' ), Server::url() ), __( "Muse opens this site: sign in and you'll see an Allow screen.", 'ai-with-me' ), __( 'Pick what Muse may do. Done.', 'ai-with-me' ) ),
+				'hint'  => __( 'Connectors, then Add custom connector.', 'ai-with-me' ),
 			),
 			'other'       => array(
 				'name'  => __( 'Other', 'ai-with-me' ),

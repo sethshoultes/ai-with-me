@@ -30,7 +30,7 @@ final class Menu {
 	public const MEMORY      = 'ai-with-me-memory';
 
 	/** The apps the first-run page offers. */
-	private const FIRST_RUN_APPS = array( 'muse', 'claude', 'chatgpt', 'other' );
+	private const FIRST_RUN_APPS = array( 'chatgpt', 'claude', 'muse', 'other' );
 
 	/** Where a released add-on may still register its page: under Settings, before core had a menu. */
 	private const SETTINGS = 'options-general.php';
@@ -120,11 +120,7 @@ final class Menu {
 		$viewer = get_current_user_id();
 		echo '<div class="wrap aiwm">';
 		Connections::notice();
-		if ( Connections::has_live( $viewer ) ) {
-			self::connected( $viewer );
-		} else {
-			self::first_run();
-		}
+		Connections::has_live( $viewer ) ? self::connected( $viewer ) : self::first_run();
 		self::more( $viewer );
 		echo '</div>';
 	}
@@ -146,34 +142,38 @@ final class Menu {
 		);
 
 		echo '<section id="connect" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-connect-h" data-aiwm-picker>';
-		printf( '<div class="aiwm-title"><h2 id="aiwm-connect-h">%s</h2><p>%s</p></div>', esc_html__( 'Connect an AI app', 'ai-with-me' ), esc_html__( 'Pick your app. No email, no new user.', 'ai-with-me' ) );
+		printf( '<div class="aiwm-title"><h2 id="aiwm-connect-h">%s</h2><p>%s</p></div>', esc_html__( 'Connect an AI app', 'ai-with-me' ), esc_html__( 'Pick your app. It connects as you, with no sign-up and no new user.', 'ai-with-me' ) );
 		$apps = Steps::apps();
 		self::pills( array_keys( $apps ) );
 		echo '<div class="aiwm-connect-body"><div class="aiwm-connect-main">';
 		foreach ( $apps as $slug => $app ) {
-			printf( '<ol class="aiwm-steps" data-app="%s"%s>', esc_attr( $slug ), 'muse' === $slug ? '' : ' hidden' );
+			printf( '<ol class="aiwm-steps" data-app="%s"%s>', esc_attr( $slug ), array_key_first( $apps ) === $slug ? '' : ' hidden' );
 			foreach ( $app['steps'] as $step ) {
 				echo '<li>' . Steps::step( $step ) . '</li>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 			}
-			echo '</ol>' . Steps::note( $slug, 'muse' === $slug ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+			echo '</ol>' . Steps::note( $slug, array_key_first( $apps ) === $slug ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		}
 		echo Steps::address(); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		$user = get_userdata( $viewer );
+		/* translators: %s: the person's display name, as the Allow screen's "Signed in as" shows it. */
+		echo self::learn_more( sprintf( esc_html__( 'This is your site\'s MCP address, the standard way AI apps reach a site. When the Allow screen (this site\'s own approval page) opens, check it says Signed in as %s. If a phone app asks for a Client ID, close that screen and connect from your computer.', 'ai-with-me' ), '<strong>' . esc_html( $user ? $user->display_name : '' ) . '</strong>' ), 'aiwm-connecting-as' ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		// Part of the connect card that says what the app may do when it asks to be allowed.
 		do_action( 'aiwm_connect_card_roles' );
 		echo '</div>';
 		$named = wp_sprintf( '%l', array_column( array_diff_key( $apps, array( 'other' => true ) ), 'name' ) );
 		/* translators: %s: the AI apps' names, as a list. */
-		$caption = sprintf( __( 'On your phone? Scan to open the steps for %s, or any other app, with the address ready to copy. Claude, ChatGPT, Gemini and Grok add connectors on the web first, then they work on the phone.', 'ai-with-me' ), $named );
-		$codes   = self::qr_codes( array_keys( $apps ), esc_html( $caption ) );
+		$caption = esc_html( sprintf( __( 'On your phone? Scan to open the steps for %s, or any other app, with the address ready to copy.', 'ai-with-me' ), $named ) ) . self::learn_more( esc_html__( 'ChatGPT, Claude, Gemini and Grok add connectors on the web first, then they work on the phone.', 'ai-with-me' ) );
+		$codes   = self::qr_codes( array_keys( $apps ), $caption );
 		echo '' === $codes ? '' : '<div class="aiwm-qr-slot">' . $codes . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		echo '</div></section>';
 
 		$rows  = Connections::rows( $viewer );
 		$intro = __( 'May do: the most this app can do on your site. It saves as soon as you pick.', 'ai-with-me' );
+		$more  = __( 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app\'s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.', 'ai-with-me' );
 		if ( Features::is_on( 'publish' ) ) {
-			$intro .= ' ' . __( 'Publishing is off for an app until you press Let it publish, whatever it may do.', 'ai-with-me' );
+			$more .= ' ' . __( 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish next to the app. No Let it publish? The app acts as someone else, and only they see it. Can\'t publish yet means its May do doesn\'t include publishing, or its switch is off.', 'ai-with-me' );
 		}
-		printf( '<section id="aiwm-apps" class="aiwm-card aiwm-apps" aria-labelledby="aiwm-apps-h"><div class="aiwm-title"><h2 id="aiwm-apps-h">%s</h2><p>%s</p></div>', esc_html__( 'Your AI apps', 'ai-with-me' ), esc_html( $intro ) );
+		printf( '<section id="aiwm-apps" class="aiwm-card aiwm-apps" aria-labelledby="aiwm-apps-h"><div class="aiwm-title"><h2 id="aiwm-apps-h">%s</h2><p>%s</p>%s</div>', esc_html__( 'Your AI apps', 'ai-with-me' ), esc_html( $intro ), self::learn_more( esc_html( $more ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		echo '<div class="aiwm-app-list">';
 		foreach ( $rows as $row ) {
 			printf(
@@ -198,20 +198,21 @@ final class Menu {
 			/* translators: %s: how many notes. */
 			: sprintf( _n( '%s note your AI apps saved, kept on this site.', '%s notes your AI apps saved, kept on this site.', $count, 'ai-with-me' ), number_format_i18n( $count ) );
 		printf(
-			'<section class="aiwm-card aiwm-memory" aria-labelledby="aiwm-mem-h"><div class="aiwm-title"><h2 id="aiwm-mem-h">%s</h2><p>%s %s</p></div><a class="aiwm-soft-button" href="%s">%s</a></section>',
+			'<section class="aiwm-card aiwm-memory" aria-labelledby="aiwm-mem-h"><div class="aiwm-title"><h2 id="aiwm-mem-h">%s</h2><p>%s</p>%s</div><a class="aiwm-soft-button" href="%s">%s</a></section>',
 			esc_html__( 'Memory', 'ai-with-me' ),
 			esc_html( $text ),
-			esc_html__( 'Every connected app can read and add to them.', 'ai-with-me' ),
+			self::learn_more( esc_html__( 'Apps given memory when they connected can read and add to them. The Memory add-on adds Site memory to this menu, for notes your team approves, and Note storage sets where all notes are kept.', 'ai-with-me' ) ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 			'#aiwm-notes',
 			esc_html__( 'See notes', 'ai-with-me' )
 		);
 	}
 
-	/**
-	 * "Acts as <name>": whose account the app works as, on every row.
-	 *
-	 * @param array $row A grant row, as Connections::rows() returns it or one of its grants.
-	 */
+	/** A Learn more disclosure around $html (escaped), with an extra class when given. */
+	private static function learn_more( string $html, string $css_class = '' ): string {
+		return '<details class="aiwm-learn' . ( '' === $css_class ? '' : ' ' . esc_attr( $css_class ) ) . '"><summary>' . esc_html__( 'Learn more', 'ai-with-me' ) . '</summary><p>' . $html . '</p></details>';
+	}
+
+	/** "Acts as <name>": whose account the app works as, on every row ($row as Connections::rows() returns it, or a grant). */
 	private static function acts_as( array $row ): string {
 		/* translators: %s: a person's display name. */
 		return '<span class="aiwm-muted">' . esc_html( sprintf( __( 'Acts as %s', 'ai-with-me' ), $row['user'] ) ) . '</span>';
@@ -220,8 +221,6 @@ final class Menu {
 	/**
 	 * The older live grants that share a name row's name, folded, the same client's and other clients' alike: each its
 	 * own row with the name, whose account, when it connected and was last used, its own controls and Disconnect.
-	 *
-	 * @param array $row A name row, as Connections::rows() returns it.
 	 */
 	private static function older_grants( array $row ): void {
 		$older = array_slice( $row['grants'], 1 );
@@ -255,11 +254,11 @@ final class Menu {
 		);
 		printf( '<li><span class="aiwm-step-n">1</span><h2>%s</h2>', esc_html__( 'Pick your app', 'ai-with-me' ) );
 		self::pills( array_keys( $apps ) );
-		$name = '<span data-aiwm-name>Muse</span>';
+		$name = '<span data-aiwm-name>' . esc_html( reset( $apps )['name'] ) . '</span>';
 		/* translators: %s: an AI app's name. */
 		printf( '</li><li><span class="aiwm-step-n">2</span><h2>%s</h2>', sprintf( esc_html__( 'Paste this in %s, then come back here', 'ai-with-me' ), $name ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- $name is fixed markup.
 		foreach ( $apps as $slug => $app ) {
-			printf( '<p class="aiwm-muted" data-app="%s"%s>%s</p>', esc_attr( $slug ), 'muse' === $slug ? '' : ' hidden', esc_html( (string) $app['hint'] ) );
+			printf( '<p class="aiwm-muted" data-app="%s"%s>%s</p>', esc_attr( $slug ), array_key_first( $apps ) === $slug ? '' : ' hidden', esc_html( (string) $app['hint'] ) );
 		}
 		printf(
 			'<button type="button" class="aiwm-primary" data-aiwm-copy="%s" data-aiwm-copied="%s">%s</button>',
@@ -311,7 +310,7 @@ final class Menu {
 		$out = '';
 		foreach ( $slugs as $i => $slug ) {
 			$svg  = Steps::qr( $slug );
-			$out .= '' === $svg ? '' : sprintf( '<div class="aiwm-qr" data-app="%s"%s>%s%s</div>', esc_attr( $slug ), 0 === $i ? '' : ' hidden', $svg, '' === $caption ? '' : '<p class="aiwm-qr-caption">' . $caption . '</p>' );
+			$out .= '' === $svg ? '' : sprintf( '<div class="aiwm-qr" data-app="%s"%s>%s%s</div>', esc_attr( $slug ), 0 === $i ? '' : ' hidden', $svg, '' === $caption ? '' : '<div class="aiwm-qr-caption">' . $caption . '</div>' );
 		}
 		return $out;
 	}
@@ -425,15 +424,16 @@ final class Menu {
 
 		$sign_in = self::addon_link( self::AGENT_LOGIN );
 		if ( '' !== $sign_in ) {
-			printf( '<a class="aiwm-more-row" href="%s">%s<span>%s</span></a>', esc_url( $sign_in ), esc_html__( 'Browser sign-in', 'ai-with-me' ), esc_html__( 'For an AI that opens your site in its own browser.', 'ai-with-me' ) );
+			printf( '<a class="aiwm-more-row" href="%s">%s<span>%s</span></a>', esc_url( $sign_in ), esc_html__( 'Agent sign-in', 'ai-with-me' ), esc_html__( 'For an AI that opens your site in its own browser, instead of connecting as an app.', 'ai-with-me' ) );
 		}
 
 		ob_start();
 		Publish::render_record( $viewer );
 		$record = (string) ob_get_clean();
 		printf(
-			'<details id="aiwm-undo"><summary>%s</summary>%s</details>',
+			'<details id="aiwm-undo"><summary>%s</summary><p>%s</p>%s</details>',
 			esc_html__( 'Undo what an AI published', 'ai-with-me' ),
+			esc_html__( 'Posts an app published itself. A post made from a team note in Site memory is listed there instead.', 'ai-with-me' ),
 			'' === $record ? '<p>' . esc_html__( 'Nothing an AI app published is listed yet.', 'ai-with-me' ) . '</p>' : $record // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		);
 		if ( current_user_can( 'manage_options' ) ) {
@@ -453,15 +453,15 @@ final class Menu {
 			$any   = true;
 			$store = Stores::active( $f['id'] );
 			/* translators: %s: where notes are kept. */
-			$saved = sprintf( __( 'Notes are saved in: %s', 'ai-with-me' ), Stores::DEFAULT === $store ? __( "this site's database", 'ai-with-me' ) : $store );
+			$saved = Stores::DEFAULT === $store ? __( "notes are kept in this site's database, until another store is chosen for them.", 'ai-with-me' ) : sprintf( __( 'notes are kept in %s.', 'ai-with-me' ), $store );
 			if ( ! Stores::has_provider( $store ) ) {
 				/* translators: %s: the name of a store. */
-				$saved = sprintf( __( 'Notes are saved in a store that is not available right now (its add-on may be inactive): %s', 'ai-with-me' ), $store );
+				$saved = sprintf( __( 'notes are kept in a store that is not available right now (its add-on may be inactive): %s', 'ai-with-me' ), $store );
 			}
 			printf( '<p><strong>%s</strong>: %s</p>', esc_html( $f['label'] ), esc_html( $saved ) );
 		}
 		echo '<p>' . ( $any // phpcs:ignore WordPress.Security.EscapeOutput -- escaped here.
-			? esc_html__( 'An add-on can change where notes are saved.', 'ai-with-me' )
+			? esc_html__( 'A store add-on changes this only once it is chosen for a feature on its own page: Note storage in this menu for posts, or Settings, AI With Me: GitHub.', 'ai-with-me' )
 			: esc_html__( 'No feature that keeps notes is switched on yet. When one is (for example the Memory add-on), this says where its notes are saved.', 'ai-with-me' ) ) . '</p>';
 	}
 
@@ -475,7 +475,7 @@ final class Menu {
 		$ours   = array(
 			self::MEMORY      => __( 'Memory', 'ai-with-me' ),
 			self::STORE_POSTS => __( 'Note storage', 'ai-with-me' ),
-			self::AGENT_LOGIN => __( 'Browser sign-in', 'ai-with-me' ),
+			self::AGENT_LOGIN => __( 'Agent sign-in', 'ai-with-me' ),
 		);
 		$links  = '';
 		foreach ( $ours as $slug => $name ) {

@@ -16,6 +16,9 @@ trait Aiwm_Feature_Fixtures {
 	/** @var string[] Abilities registered by a test. */
 	private array $fixture_abilities = array();
 
+	/** Categories register_outside() made because they did not exist; restore_registry() removes them. */
+	private array $fixture_categories = array();
+
 	private static function fixture( string $file ): string {
 		return __DIR__ . '/fixtures/' . $file;
 	}
@@ -187,6 +190,18 @@ trait Aiwm_Feature_Fixtures {
 		$this->snapshot_registry();
 		wp_get_abilities();
 		global $wp_current_filter;
+		if ( ! wp_has_ability_category( $category ) ) {
+			$wp_current_filter[] = 'wp_abilities_api_categories_init';
+			wp_register_ability_category(
+				$category,
+				array(
+					'label'       => 'Outside',
+					'description' => 'A category no feature owns.',
+				)
+			);
+			array_pop( $wp_current_filter );
+			$this->fixture_categories[] = $category;
+		}
 		$wp_current_filter[] = 'wp_abilities_api_init';
 		wp_register_ability(
 			$name,
@@ -200,6 +215,8 @@ trait Aiwm_Feature_Fixtures {
 			)
 		);
 		array_pop( $wp_current_filter );
+		// A fixture that never registered would make every refusal checked against it pass for nothing.
+		$this->assertNotNull( wp_get_ability( $name ), "the outside ability {$name} registered" );
 		$this->fixture_abilities[] = $name;
 	}
 
@@ -260,6 +277,12 @@ trait Aiwm_Feature_Fixtures {
 				wp_unregister_ability( $name );
 			}
 		}
+		foreach ( array_unique( $this->fixture_categories ) as $category ) {
+			if ( wp_has_ability_category( $category ) ) {
+				wp_unregister_ability_category( $category );
+			}
+		}
+		$this->fixture_categories = array();
 		foreach ( self::registry( 'features' ) as $id => $f ) {
 			if ( ! isset( $this->registry_snapshot['features'][ $id ] ) && wp_has_ability_category( Features::category( $id ) ) ) {
 				wp_unregister_ability_category( Features::category( $id ) );

@@ -46,7 +46,8 @@
 .aiwm-apps .aiwm-title { margin-bottom: 8px; }
 .aiwm-apps .aiwm-title p { font-size: 14px; }
 /* One grid for every row, so name | last used | controls | disconnect line up down the list. */
-.aiwm-app-list { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; column-gap: 16px; }
+/* Name and last used keep a floor, so May do and Can see wrap inside their column rather than squeezing the name to letters. */
+.aiwm-app-list { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(8rem, 1fr) auto auto; column-gap: 16px; }
 .aiwm-app-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 44px; padding: 14px 0; border-top: 1px solid #E8E8ED; }
 .aiwm-app-name { display: flex; flex-direction: column; gap: 2px; font-size: 16px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .aiwm-app-name .aiwm-muted { font-size: 13px; font-weight: 400; color: #515154; }
@@ -59,7 +60,7 @@
 .aiwm-fold { grid-column: 1 / -1; border-top: 1px solid #E8E8ED; }
 .aiwm-fold > summary { padding: 10px 0; font-size: 14px; color: #515154; cursor: pointer; }
 /* Folded rows: their own grid of the same columns where ::details-content is unknown; a subgrid of the list where it is. */
-.aiwm-folded { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; column-gap: 16px; align-items: center; border-top: 1px solid #F0F0F3; padding: 10px 0; }
+.aiwm-folded { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(8rem, 1fr) auto auto; column-gap: 16px; align-items: center; border-top: 1px solid #F0F0F3; padding: 10px 0; }
 .aiwm-folded .aiwm-app-name { font-weight: 400; font-size: 14px; padding-left: 16px; }
 @supports selector(::details-content) {
 	.aiwm-fold { display: grid; grid-template-columns: subgrid; }
@@ -68,16 +69,22 @@
 	.aiwm-fold > .aiwm-folded { grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: inherit; }
 }
 .aiwm-app-controls { flex-wrap: wrap; font-size: 14px; }
-.aiwm-app-controls .aiwm-role { display: inline-flex !important; align-items: center; gap: 8px; }
-.aiwm .aiwm-role select { font-size: 14px; line-height: 1.2; height: 40px; min-height: 40px; padding: 0 28px 0 10px; border-radius: 10px; border: 1px solid #D2D2D7; background-color: #FFFFFF; }
-.aiwm-app-controls .aiwm-levels { display: inline-flex; align-items: center; gap: 4px; }
+.aiwm-app-controls .aiwm-role { display: inline-flex !important; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+.aiwm .aiwm-role select { max-width: 100%; font-size: 14px; line-height: 1.2; height: 40px; min-height: 40px; padding: 0 28px 0 10px; border-radius: 10px; border: 1px solid #D2D2D7; background-color: #FFFFFF; }
+.aiwm-app-controls .aiwm-levels { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .aiwm-levels label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 10px; border: 1px solid #D2D2D7; border-radius: 10px; cursor: pointer; }
 .aiwm-levels label:has(input:checked) { border-color: #0071E3; background: #E8F2FC; }
 .aiwm-levels input { margin: 0; }
+.aiwm-levels .aiwm-ticks { display: inline-flex; flex-wrap: nowrap; gap: 4px; }
+/* A box this viewer cannot tick looks it, and the line after says why (#146): never a live-looking pill that ignores a tap. */
+.aiwm-levels label:has(input:disabled) { color: #86868B; background: #F5F5F7; border-style: dashed; cursor: not-allowed; }
+/* contain: the reason never widens the controls column, so a long line wraps rather than crushing the name beside it. */
+.aiwm-levels-why, .aiwm-refused { flex-basis: 100%; contain: inline-size; font-size: 13px; color: #515154; }
+.aiwm-refused { color: #B3261E; }
 .aiwm-saved { font-size: 13px; color: #248A3D; }
-.aiwm-not-publishing { display: inline-flex; align-items: center; font-size: 13px; color: #86868B; }
-.aiwm-not-publishing form { display: inline; }
-.aiwm-not-publishing .aiwm-text-button { min-height: 32px; padding: 0 4px; font-size: 13px; }
+.aiwm-publishing, .aiwm-why { display: inline-flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; column-gap: 4px; font-size: 13px; color: #515154; }
+.aiwm-publishing form { display: inline; }
+.aiwm-publishing .aiwm-text-button { min-height: 32px; padding: 0 4px 0 0; font-size: 13px; }
 .aiwm-text-button { min-height: 44px; padding: 0 16px; border: 0; background: transparent; color: #0066CC; font-size: 14px; font-weight: 500; cursor: pointer; }
 .aiwm-text-button:hover { color: #004C99; }
 
@@ -135,15 +142,15 @@ body.aiwm-phone { margin: 0; background: #FFFFFF; }
 
 @media (max-width: 782px) {
 	.aiwm-connect-body { grid-template-columns: minmax(0, 1fr); }
-	.aiwm-app-list { grid-template-columns: minmax(0, 1fr) auto; }
-	.aiwm-app-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
-	.aiwm-app-name { grid-column: 1; grid-row: 1; }
-	.aiwm-app-when { grid-column: 1; grid-row: 2; }
-	.aiwm-app-controls { grid-column: 1 / -1; grid-row: 3; }
+	/* A phone stacks each row (#146): name and Acts as on full lines, when, the Disconnect links, then May do and Can see. */
+	.aiwm-app-list { display: block; }
+	.aiwm-app-row, .aiwm-folded, .aiwm-fold > .aiwm-folded { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+	.aiwm-app-name { order: 1; overflow-wrap: normal; }
+	.aiwm-app-when { order: 2; }
+	.aiwm-app-disconnect { order: 3; justify-content: flex-start; flex-wrap: wrap; gap: 0 16px; }
+	.aiwm-app-disconnect .aiwm-text-button { padding: 0; text-align: left; }
+	.aiwm-app-controls { order: 4; flex-direction: column; align-items: flex-start; gap: 10px; }
 	.aiwm-app-controls:empty { display: none; }
-	.aiwm-app-disconnect { grid-column: 2; grid-row: 1 / span 2; }
-	.aiwm-app-disconnect { flex-direction: column; align-items: flex-end; }
-	.aiwm-folded, .aiwm-fold > .aiwm-folded { grid-template-columns: minmax(0, 1fr) auto; }
 	.aiwm-fold { display: block; }
 	.aiwm { padding: 24px 16px 40px; gap: 28px; }
 	.aiwm-header h1 { font-size: 32px; }
@@ -154,3 +161,4 @@ body.aiwm-phone { margin: 0; background: #FFFFFF; }
 	.aiwm-first-steps > li { padding: 24px; }
 	.aiwm-steps-page { padding: 48px 20px 32px; }
 }
+.aiwm .aiwm-connecting-as { font-size: 14px; }

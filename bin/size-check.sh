@@ -5,7 +5,8 @@
 # in neither list fails, so new code is always counted somewhere. Raising a budget is a decision stated in its PR.
 set -euo pipefail
 
-CORE_MAX=7559
+# +22 for the AI Catalog (#152): the coding standard puts each keyed array value on its own line.
+CORE_MAX=7581
 DEFAULTS_MAX=2000
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 while [ "$#" -gt 0 ]; do

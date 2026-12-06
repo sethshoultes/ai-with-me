@@ -94,6 +94,17 @@
 		}
 		var tick = form.querySelector( '.aiwm-saved' );
 		tick.hidden = true;
+		// Can see keeps at least one box: the last one unticked is put back and the reason shown here, not on a refusal page.
+		var none = form.getAttribute( 'data-aiwm-none' ), refused = form.querySelector( '.aiwm-refused' );
+		if ( refused ) {
+			refused.hidden = true;
+		}
+		if ( none && ! form.querySelector( 'input[type=checkbox]:checked' ) ) {
+			e.target.checked = true;
+			refused.textContent = none;
+			refused.hidden = false;
+			return;
+		}
 		// getAttribute: the form's own input named action shadows form.action.
 		fetch( form.getAttribute( 'action' ), { method: 'POST', credentials: 'same-origin', body: new FormData( form ) } )
 			.then( function ( r ) {

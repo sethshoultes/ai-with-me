@@ -18,11 +18,7 @@ final class Metadata {
 	public const GRANT_TYPES = array( 'authorization_code', 'refresh_token' );
 	public const SCOPES      = array( 'site' );
 
-	/**
-	 * Our REST namespace URL. On plain permalinks that URL carries a query and cannot be an issuer (RFC 8414
-	 * section 2), so the issuer is /index.php, whose path-append discovery URL reaches WordPress through PATH_INFO
-	 * on a server with no rewrites.
-	 */
+	/** Our REST namespace URL; on plain permalinks /index.php, since a URL with a query cannot be an issuer (RFC 8414 2). */
 	public static function issuer(): string {
 		return self::plain() ? home_url( '/index.php' ) : untrailingslashit( rest_url( Plugin::REST_NS ) );
 	}
@@ -55,10 +51,7 @@ final class Metadata {
 		);
 	}
 
-	/**
-	 * The authorization server document plus the fields OpenID discovery parsers require (the MCP TypeScript SDK
-	 * throws on a document without them).
-	 */
+	/** Plus the fields OpenID discovery parsers require: the MCP TypeScript SDK throws without them. */
 	public static function openid_configuration(): array {
 		return self::authorization_server() + array(
 			'jwks_uri'                              => self::jwks_url(),
@@ -83,10 +76,8 @@ final class Metadata {
 	}
 
 	/**
-	 * The document for a GET or HEAD discovery request, or null for anything else. Paths are compared relative to
-	 * the home path, so a subdirectory install serves them under its own directory. The well-known path goes before
-	 * the issuer or resource path (RFC 8414, RFC 9728); on plain permalinks it also goes after the issuer, where the
-	 * REST routes that serve that form on other sites are out of reach.
+	 * The document for a GET or HEAD discovery request, else null; paths are relative to the home path. The well-known
+	 * path goes before the issuer or resource path (RFC 8414, RFC 9728), and on plain permalinks also after the issuer.
 	 *
 	 * @param string $request_path The request path, without the query.
 	 * @param string $method       The request method.
@@ -112,10 +103,49 @@ final class Metadata {
 			$doc = self::openid_configuration();
 		} elseif ( '/.well-known/oauth-protected-resource' . $resource === $path ) {
 			$doc = self::protected_resource();
+		} elseif ( '/.well-known/ai-catalog.json' === $path ) {
+			return new Reply(
+				200,
+				array(
+					'Content-Type'                => 'application/ai-catalog+json',
+					'Cache-Control'               => 'public, max-age=300',
+					'Access-Control-Allow-Origin' => '*',
+				),
+				(string) wp_json_encode( self::catalog(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE )
+			);
 		} else {
 			return null;
 		}
 		return new Reply( 200, array( 'Content-Type' => 'application/json; charset=utf-8' ), (string) wp_json_encode( $doc, JSON_UNESCAPED_SLASHES ) );
+	}
+
+	/** The AI Catalog (SEP-2127), this site's Server Card inline; its URL is the resource. Public, so any origin may read it. */
+	public static function catalog(): array {
+		$title = mb_substr( wp_strip_all_tags( wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ), 0, 100 ); // Decoded, then stripped: plain text, 1 to 100 characters.
+		$card  = array(
+			'$schema'     => 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+			'name'        => 'com.ai-with-me/memory',
+			'title'       => '' === $title ? 'AI With Me' : $title,
+			'description' => 'Notes your AI apps saved on this site, through AI With Me.',
+			'version'     => Plugin::VERSION,
+			'websiteUrl'  => home_url( '/' ),
+			'remotes'     => array(
+				array(
+					'type' => 'streamable-http',
+					'url'  => self::resource_url(),
+				),
+			),
+		);
+		return array(
+			'specVersion' => '1.0',
+			'entries'     => array(
+				array(
+					'identifier' => 'urn:air:' . wp_parse_url( home_url(), PHP_URL_HOST ) . ':mcp:ai-with-me',
+					'type'       => 'application/mcp-server-card+json',
+					'data'       => $card,
+				),
+			),
+		);
 	}
 
 	/** On parse_request at priority 0: answers a root discovery request and stops. */
@@ -123,9 +153,7 @@ final class Metadata {
 		$uri    = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
 		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
 		$reply  = self::root_reply( (string) wp_parse_url( $uri, PHP_URL_PATH ), $method );
-		if ( null !== $reply ) {
-			$reply->send();
-		}
+		$reply?->send();
 	}
 
 	/** Plain permalinks: the REST URL carries a query. */
@@ -137,12 +165,6 @@ final class Metadata {
 	public static function relative( string $path ): ?string {
 		$home = untrailingslashit( (string) wp_parse_url( home_url(), PHP_URL_PATH ) );
 		$path = untrailingslashit( $path );
-		if ( '' === $home ) {
-			return $path;
-		}
-		if ( $path !== $home && ! str_starts_with( $path, $home . '/' ) ) {
-			return null;
-		}
-		return substr( $path, strlen( $home ) );
+		return '' === $home || $path === $home || str_starts_with( $path, $home . '/' ) ? substr( $path, strlen( $home ) ) : null;
 	}
 }

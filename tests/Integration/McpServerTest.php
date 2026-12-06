@@ -252,6 +252,17 @@ class McpServerTest extends WP_UnitTestCase {
 		$this->assertSame( count( $served ), self::built_tool_count() );
 	}
 
+	/** The adapter's default server is off: every AI door into the site goes through our grants. */
+	public function test_the_adapters_default_server_is_off_and_ours_still_lists_our_tools(): void {
+		$token = $this->token();
+		$this->assertContains( 'ai-with-me-create-post', $this->tool_names( $token ), 'our server still lists our tools' );
+		$this->assertNull( \WP\MCP\Core\McpAdapter::instance()->get_server( 'mcp-adapter-default-server' ), 'no default server is built' );
+		$this->assertArrayNotHasKey( '/mcp/mcp-adapter-default-server', rest_get_server()->get_routes(), 'and it has no route' );
+		$this->assertArrayHasKey( self::ROUTE, rest_get_server()->get_routes() );
+		$this->assertSame( 404, $this->serve( '/mcp/mcp-adapter-default-server', array( 'jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => self::INITIALIZE ), null )['status'] );
+		$this->assertFalse( apply_filters( 'mcp_adapter_create_default_server', true ) );
+	}
+
 	public function test_initialize_reports_version_contract_and_features_and_starts_a_session(): void {
 		$reply = $this->rpc( $this->token(), 'initialize', self::INITIALIZE );
 		$this->assertSame( 200, $reply['status'], (string) wp_json_encode( $reply['body'] ) );
@@ -292,7 +303,9 @@ class McpServerTest extends WP_UnitTestCase {
 	}
 
 	public function test_tools_call_of_other_category_ability_is_refused(): void {
-		$this->register_outside( 'acme/outsider', 'mcp-adapter', $this->counting() );
+		// A category of its own (register_outside makes it): the adapter's `mcp-adapter` one exists only with its default
+		// server, which is off.
+		$this->register_outside( 'acme/outsider', 'acme-outside', $this->counting() );
 		$token = $this->token();
 
 		foreach ( array( 'acme-outsider', 'acme/outsider' ) as $name ) {

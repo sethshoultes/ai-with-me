@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.4.0
+Stable tag: 0.4.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -125,6 +125,26 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.4 =
+* Your AI apps explains itself to someone with no apps of their own: what Acts as means, who sees Let it publish, which rows can use notes, which tools a Reconnect adds, and what Undo lists. The preselected Author card no longer promises publishing.
+* Publishing tells one story: it is its own switch, separate from May do, and only the person an app acts as can turn it on. Each app under Your AI apps says why it can't publish, and who can let it.
+* The Memory card no longer says every app can read your notes, only the apps given memory when they connected, and a greyed Can see box says who can tick it.
+* Plainer words on the Connect card and the Notes tab: an app connects as you, the apps that add connectors on the web first are named A to Z, and each feature says where its notes are kept.
+
+= 0.4.2 =
+* AI apps reach your site only through AI With Me, never through the MCP Adapter's own built-in server, which is now turned off. Every AI tool call goes through an app you allowed, with what you chose it may do.
+* Each app in Your AI apps says whether it can publish, and only the person it acts as can let it publish.
+* A row that differs says why: a greyed-out role is above what its person can do, and an app without notes was not given memory when it connected.
+* The Connect card says what the MCP address is and what to check on the Allow screen.
+* The sign-in add-on is called Agent sign-in everywhere.
+* Just your site address: AI apps can find this site's AI With Me address from /.well-known/ai-catalog.json.
+* Connect an AI app lists the apps A to Z, with Other last.
+
+= 0.4.1 =
+* Your AI apps works on a phone: each app's name, Disconnect links, May do and Can see stack in order, and the name no longer breaks into single letters. On a wide screen the name keeps its width too.
+* A Can see box you cannot tick now looks switched off and says why, and unticking the last one explains that one must stay ticked instead of opening an error page.
+* Connect an AI app now reminds you to check the Allow screen says you are signed in as yourself, and says what to do if a phone app asks for a Client ID: connect from your computer instead.
 
 = 0.4.0 =
 * AI With Me now has its own menu in the WordPress sidebar, with one page: Connect an AI app, Your AI apps, Memory, and More. The old Settings pages send you there.

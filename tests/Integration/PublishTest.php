@@ -754,23 +754,52 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertNotNull( self::publish_on( $drafts ), 'the owner raising out of drafts opens it' );
 	}
 
-	public function test_not_publishing_shows_only_in_the_closed_state_with_the_button_for_its_owner(): void {
+	/**
+	 * Every row says where publishing stands (#153): closed with Let it publish for its own person, closed with who can
+	 * open it for anyone else, open, or why it cannot. Publishing switched off site-wide shows no line at all.
+	 */
+	public function test_every_row_says_where_publishing_stands_and_only_its_person_gets_let_it_publish(): void {
 		$g    = $this->closed( $this->author, 'author' );
 		$mine = $this->page_as( $this->author );
-		$this->assertStringContainsString( '<span class="description aiwm-not-publishing">Can&#039;t publish yet. <form', $mine );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet <form', $mine );
 		$this->assertStringContainsString( 'value="aiwm_open_publishing"', $mine );
 		$theirs = $this->page_as( $this->admin );
-		$this->assertStringContainsString( '<span class="description aiwm-not-publishing">Can&#039;t publish yet.</span>', $theirs );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet</span>', $theirs );
 		$this->assertStringNotContainsString( 'value="aiwm_open_publishing"', $theirs );
 
-		// The other direction: an open gate, a drafts role, or publishing off site-wide shows nothing.
 		$this->let_it_publish_as( $this->author, $g );
-		$this->assertStringNotContainsString( 'aiwm-not-publishing', $this->page_as( $this->author ) );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can publish</span>', $this->page_as( $this->author ) );
+		$this->assertStringNotContainsString( 'value="aiwm_open_publishing"', $this->page_as( $this->author ), 'open: nothing to press' );
 		$this->set_role_as( $this->author, $g, 'drafts' );
-		$this->assertStringNotContainsString( 'aiwm-not-publishing', $this->page_as( $this->author ) );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet</span>', $this->page_as( $this->author ) );
+
 		$this->closed( $this->other, 'author' );
 		$this->switch_feature( 'publish', false );
-		$this->assertStringNotContainsString( 'aiwm-not-publishing', $this->page_as( $this->other ) );
+		$this->assertStringNotContainsString( 'aiwm-publishing', $this->page_as( $this->other ) );
+	}
+
+	/**
+	 * #153: a row explains itself. Someone else's row says how to have the app act as you, an option above its person's
+	 * role says so, and a row without memory says why it has no Can see. Each only where it applies.
+	 */
+	public function test_a_row_says_why_it_differs_and_only_where_it_applies(): void {
+		$this->grant( $this->author, null, 'Example App', 'author' );
+		$name  = esc_html( get_userdata( $this->author )->display_name );
+		$hint  = 'To have an app act as you, connect it again while signed in as yourself.';
+		$admin = $this->page_as( $this->admin );
+		$this->assertStringContainsString( '<span class="aiwm-muted">Acts as ' . $name . '</span>', $admin, 'someone else\'s row: the name only' );
+		$this->assertSame( 1, substr_count( $admin, $hint ), 'the reconnect hint is said once, behind Learn more, not per row (#175 designer)' );
+		$this->assertStringNotContainsString( 'greyed out because', $admin, 'the greyed-role reason is said once, behind Learn more, not per row (#175 designer)' );
+		$this->assertSame( 1, substr_count( $admin, 'A greyed role under May do is above what the app&#039;s person can do.' ) );
+		$this->assertStringContainsString( '<option value="editor" disabled=\'disabled\'>Editor</option>', $admin, 'the role above its person is still greyed' );
+		$this->assertStringContainsString( '<option value="author" selected=\'selected\'>Author</option>', $admin, 'an allowed option is plain' );
+
+		$no_memory = 'Can&#039;t use notes: it wasn&#039;t given memory when it connected. Connect it again to add it.';
+		$this->assertStringNotContainsString( $no_memory, $this->page_as( $this->author ), 'memory off: nothing to explain' );
+		$this->memory_feature();
+		$this->assertStringContainsString( $no_memory, $this->page_as( $this->author ), 'a grant from before memory' );
+		$this->memory_grant( $this->author );
+		$this->assertSame( 1, substr_count( $this->page_as( $this->author ), $no_memory ), 'the new grant has Can see, not the line' );
 	}
 
 	/** Let it publish needs a person who may publish: a contributor on an Author ceiling is refused, an author is not. */
@@ -888,6 +917,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( "name=\"role\" value=\"editor\" role=\"radio\" aria-checked=\"false\" disabled='disabled'>", $html );
 		$this->assertStringContainsString( "name=\"role\" value=\"administrator\" role=\"radio\" aria-checked=\"false\" disabled='disabled'>", $html );
 		$this->assertStringContainsString( 'Writes drafts you publish', $html );
+		$this->assertStringContainsString( 'Writes its own posts; publishing is a switch you turn on', $html, 'the preselected card promises no publishing (#174)' );
 	}
 
 	public function test_lowering_to_drafts_names_the_posts_that_will_still_publish_and_leaves_them_scheduled(): void {
@@ -1184,12 +1214,41 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<input type="checkbox" name="levels[]" value="private"> Private', $this->page_as( $editor ), 'the owner can tick it' );
 	}
 
+	/**
+	 * #146: on a phone a disabled box looked like one that ignores a tap, and unticking the last box landed on a refusal
+	 * page. The row now says why a box is off, the form carries the last-box reason for admin.js, and a tick the form
+	 * posts (its own action, grant and nonce) saves and shows ticked after a reload.
+	 */
+	public function test_can_see_says_why_a_box_is_off_and_a_tick_from_the_form_saves(): void {
+		$this->memory_feature();
+		$editor = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$g      = $this->memory_grant( $editor );
+		$why    = '<span class="aiwm-levels-why">Only ' . esc_html( get_userdata( $editor )->display_name ) . ' can tick a greyed box.</span>';
+		$none   = 'data-aiwm-none="Pick at least one, or leave this app without memory by disconnecting it."';
+
+		$admin = $this->page_as( $this->admin );
+		$this->assertStringContainsString( $why, $admin, 'an administrator sees why Private is off' );
+		$this->assertStringNotContainsString( 'You can untick', $admin, 'one box ticked: the server refuses unticking it, so no hint (#175)' );
+		$this->assertStringContainsString( $none, $admin );
+		$owner = $this->page_as( $editor );
+		$this->assertStringNotContainsString( 'aiwm-levels-why', $owner, 'its own person has nothing off, so no line' );
+		$this->assertStringContainsString( $none, $owner );
+
+		// The form admin.js posts on change: its action and grant are the handler's, and its tick saves.
+		$this->assertMatchesRegularExpression( '~<form method="post" action="[^"]*admin-post\.php" class="aiwm-levels" data-aiwm-role ' . preg_quote( $none, '~' ) . '><input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="' . $g . '">~', $owner );
+		$this->assertStringContainsString( 'aiwm_done=levels', $this->set_levels_as( $editor, $g, array( 'public', 'private' ) ) );
+		$this->assertStringContainsString( "value=\"private\" checked='checked'> Private", $this->page_as( $editor ), 'ticked after a reload' );
+		$this->assertStringNotContainsString( 'aiwm-levels-why', $this->page_as( $this->admin ), 'nothing is off once both are held' );
+		$this->assertStringStartsWith( 'died: Pick at least one', $this->set_levels_as( $editor, $g, array() ), 'no box ticked is still refused on the server' );
+		$this->assertSame( '["public","private"]', self::levels_of( $g ) );
+	}
+
 	public function test_the_can_see_ticks_show_the_stored_levels_only_with_the_memory_feature(): void {
 		$this->memory_feature();
 		$g = $this->memory_grant( $this->author );
 		$this->set_levels_as( $this->author, $g, array( 'private' ) );
 		$page = $this->page_as( $this->author );
-		$this->assertStringContainsString( '<input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="' . $g . '"><span>Can see</span>', $page );
+		$this->assertStringContainsString( '<input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="' . $g . '"><span>Uses notes. Can see</span>', $page );
 		$this->assertStringContainsString( '<input type="checkbox" name="levels[]" value="public"> Public', $page );
 		$this->assertStringContainsString( "<input type=\"checkbox\" name=\"levels[]\" value=\"private\" checked='checked'> Private", $page );
 		$this->assertStringNotContainsString( 'value="team"', $page );
@@ -1207,6 +1266,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'aiwm_done=levels', $this->set_levels_as( $this->author, $g, array( 'public', 'team' ) ) );
 		$this->assertSame( '["public","team"]', self::levels_of( $g ) );
 		$this->assertStringContainsString( "value=\"team\" checked='checked'> Team", $this->page_as( $this->author ) );
+		$this->assertStringContainsString( esc_html( get_userdata( $this->author )->display_name ) . ' can tick a greyed box. You can untick a ticked one.</span>', $this->page_as( $this->admin ), 'two ticked, one greyed: the admin may untick one (#175)' );
 		remove_all_filters( \AIWithMe\OAuth\Levels::KNOWN_FILTER );
 		$this->assertStringNotContainsString( 'value="team"', $this->page_as( $this->author ), 'off: no Team on the row' );
 		$this->assertStringStartsWith( 'died: ', $this->set_levels_as( $this->author, $g, array( 'team' ) ), 'off: Team is refused' );
