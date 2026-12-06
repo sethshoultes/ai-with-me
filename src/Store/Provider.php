@@ -14,7 +14,7 @@ defined( 'ABSPATH' ) || exit;
 interface Provider extends Store {
 
 	/**
-	 * @param string               $scope  `<plugin basename>|<feature id>`; a provider keeps each scope's records apart.
+	 * @param string               $scope  `<plugin basename>|<feature id>`, then `/<name>` for a named store; a provider keeps each scope's records apart. Owner 0 reaches only core's tables.
 	 * @param array<string,string> $fields The feature's declared fields, name => type.
 	 */
 	public function __construct( string $scope, array $fields, bool $read_only );

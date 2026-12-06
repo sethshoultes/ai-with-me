@@ -3,7 +3,7 @@
  * Plugin Name:       AI With Me
  * Plugin URI:        https://ai-with-me.com
  * Description:       Lets AI clients work with this site through the Abilities API.
- * Version:           0.3.1
+ * Version:           0.4.0
  * Requires at least: 6.9
  * Requires PHP:      8.1
  * Requires Plugins:  mcp-adapter
@@ -40,6 +40,8 @@ require_once __DIR__ . '/src/OAuth/RateLimit.php';
 require_once __DIR__ . '/src/OAuth/Clients.php';
 require_once __DIR__ . '/src/OAuth/Cimd.php';
 require_once __DIR__ . '/src/OAuth/OneTime.php';
+require_once __DIR__ . '/src/OAuth/Ceiling.php';
+require_once __DIR__ . '/src/OAuth/Levels.php';
 require_once __DIR__ . '/src/OAuth/AuthCodes.php';
 require_once __DIR__ . '/src/OAuth/Consent.php';
 require_once __DIR__ . '/src/OAuth/Tokens.php';
@@ -70,6 +72,9 @@ require_once __DIR__ . '/src/Blocks/EmptyMarkdown.php';
 require_once __DIR__ . '/src/Blocks/MarkdownTooComplex.php';
 require_once __DIR__ . '/src/Blocks/Markdown.php';
 require_once __DIR__ . '/src/Admin/Connections.php';
+require_once __DIR__ . '/src/Admin/Qr.php';
+require_once __DIR__ . '/src/Admin/Steps.php';
+require_once __DIR__ . '/src/Admin/Menu.php';
 require_once __DIR__ . '/src/Admin/Health.php';
 require_once __DIR__ . '/src/Updates/load.php'; // aiwm-self-update
 

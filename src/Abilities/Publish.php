@@ -1,7 +1,7 @@
 <?php
 /**
  * The publish feature (#82): publish, schedule and unpublish a post, for a connection whose person switched publishing
- * on for it, recorded with an undo on Settings > AI connections.
+ * on for it, recorded with an undo on AI With Me.
  *
  * @package AIWithMe
  */
@@ -96,7 +96,7 @@ final class Publish {
 		);
 		$approved = null === $g ? null : json_decode( (string) $g->abilities, true );
 		if ( ! is_array( $approved ) || ! in_array( $tool, Features::served_names( $approved ), true ) ) {
-			return new WP_Error( 'publishing_off', __( 'Publishing is off for this app. The person it signs in as can switch it on in WordPress, under Settings > AI connections.', 'ai-with-me' ), array( 'status' => 403 ) );
+			return new WP_Error( 'publishing_off', __( 'Publishing is off for this app. The person it signs in as can set what it may do under AI With Me.', 'ai-with-me' ), array( 'status' => 403 ) );
 		}
 		return (object) array(
 			'id'          => (int) $g->id,
@@ -167,8 +167,8 @@ final class Publish {
 			array( 'id' => $row )
 		);
 		$next = array(
-			'publish' => __( 'It is live. The person can undo it in WordPress, under Settings > AI connections.', 'ai-with-me' ),
-			'future'  => __( 'It is scheduled for date_gmt. The person can undo it in WordPress, under Settings > AI connections.', 'ai-with-me' ),
+			'publish' => __( 'It is live. The person can undo it in WordPress, under AI With Me.', 'ai-with-me' ),
+			'future'  => __( 'It is scheduled for date_gmt. The person can undo it in WordPress, under AI With Me.', 'ai-with-me' ),
 		);
 		return Posts::shape( $fresh, false ) + array( 'next_step' => $next[ $fresh->post_status ] ?? __( 'It is a draft again.', 'ai-with-me' ) );
 	}

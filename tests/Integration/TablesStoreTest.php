@@ -5,6 +5,7 @@
  * @package AIWithMe
  */
 
+use AIWithMe\Store\Checked;
 use AIWithMe\Store\TablesStore;
 
 require_once __DIR__ . '/StoreContractTest.php';
@@ -107,5 +108,24 @@ class TablesStoreTest extends StoreContractTest {
 			++$seen;
 			$this->break_storage();
 		}
+	}
+
+	public function test_the_sites_records_survive_a_user_deletion_and_a_stray_deleted_user_call(): void {
+		// The real tables behind a site-owned named store (#113): owner 0 is stored, and only a real user's purge runs.
+		$site   = new Checked( new TablesStore( 'acme/acme.php|notes/log', self::FIELDS, false ), self::FIELDS, true );
+		$user   = self::factory()->user->create();
+		$theirs = $this->record( $user );
+		$this->assertTrue( $site->put( $this->record( 0 ) ) );
+		$this->assertTrue( $site->put( $theirs ) );
+		$this->assertSame( 0, $site->get( $site->query( array( 'owner' => 0 ), 1 )[0]->id )->owner, 'owner 0 reads back as 0' );
+
+		require_once ABSPATH . 'wp-admin/includes/user.php';
+		wp_delete_user( $user );
+		$this->assertNull( $site->get( $theirs->id ), "a deleted user's own record goes" );
+		$this->assertSame( 1, $site->count( array( 'owner' => 0 ) ), "the site's stays" );
+
+		do_action( 'deleted_user', 0, null, null ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook.
+		do_action( 'deleted_user', false, null, null ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+		$this->assertSame( 1, $site->count( array( 'owner' => 0 ) ), 'a stray deleted_user call with no id leaves it' );
 	}
 }

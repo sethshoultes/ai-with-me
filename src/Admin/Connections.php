@@ -1,6 +1,6 @@
 <?php
 /**
- * Settings > AI connections: the connected apps, disconnecting them, and the feature switches.
+ * The connected apps on the AI With Me page: their controls, disconnecting them, and the feature switches.
  *
  * Administrators see and disconnect every connection; anyone else who can edit posts sees only their own. Every
  * action checks its nonce and, server-side, that the viewer may act on that grant.
@@ -12,7 +12,9 @@ namespace AIWithMe\Admin;
 
 use AIWithMe\Abilities\Publish;
 use AIWithMe\Features;
-use AIWithMe\Mcp\Server;
+use AIWithMe\OAuth\Ceiling;
+use AIWithMe\OAuth\Consent;
+use AIWithMe\OAuth\Levels;
 use AIWithMe\OAuth\Tokens;
 use AIWithMe\Plugin;
 use WP_Error;
@@ -21,31 +23,32 @@ defined( 'ABSPATH' ) || exit;
 
 final class Connections {
 
-	public const SLUG = 'ai-with-me-connections';
-
 	public static function register(): void {
-		add_action( 'admin_menu', array( self::class, 'add_page' ) );
 		add_action( 'admin_post_aiwm_disconnect', array( self::class, 'handle_disconnect' ) );
-		add_action( 'admin_post_aiwm_disconnect_older', array( self::class, 'handle_disconnect_older' ) );
+		add_action( 'admin_post_aiwm_disconnect_all', array( self::class, 'handle_disconnect_all' ) );
 		add_action( 'admin_post_aiwm_features', array( self::class, 'handle_features' ) );
-		add_action( 'admin_post_aiwm_publish_on', array( self::class, 'handle_publish_on' ) );
-		add_action( 'admin_post_aiwm_publish_off', array( self::class, 'handle_publish_off' ) );
 		add_action( 'admin_post_aiwm_publish_undo', array( self::class, 'handle_undo' ) );
+		add_action( 'wp_ajax_aiwm_connected', array( self::class, 'handle_connected' ) );
+		add_action( 'admin_post_aiwm_role', array( self::class, 'handle_role' ) );
+		add_action( 'admin_post_aiwm_levels', array( self::class, 'handle_levels' ) );
+		add_action( 'admin_post_aiwm_open_publishing', array( self::class, 'handle_open_publishing' ) );
+		add_action( 'admin_post_aiwm_allow_default', array( self::class, 'handle_allow_default' ) );
+		add_action( 'aiwm_connect_card_roles', array( self::class, 'allow_default_cards' ) );
 		// On the option, not the form, so WP-CLI and any other writer clear the switches the same way.
 		add_action( 'add_option_' . Features::OPTION, array( Publish::class, 'clear_switches_if_off' ) );
 		add_action( 'update_option_' . Features::OPTION, array( Publish::class, 'clear_switches_if_off' ) );
 		add_action( 'delete_option_' . Features::OPTION, array( Publish::class, 'clear_switches' ) );
 	}
 
-	public static function add_page(): void {
-		add_options_page( __( 'AI connections', 'ai-with-me' ), __( 'AI connections', 'ai-with-me' ), 'edit_posts', self::SLUG, array( self::class, 'render' ) );
-	}
-
 	/**
-	 * Live grants the viewer may see, newest first. older is how many of the same person's live connections from the
-	 * same app name are older than this one, counted only on that app's newest, so "Disconnect older" shows there.
+	 * The viewer's live connections (everyone's, for an administrator), one row per person and app name, newest first.
 	 *
-	 * @return list<array{grant_id: int, user_id: int, app: string, user: string, connected: string, last_used: ?string, abilities: string[], older: int}>
+	 * Every control acts on exactly what it shows, down to the grant, so each live grant is its own row: its id, tools,
+	 * role, levels, use and gate, opens (Let it publish could open it), and count, how many of its client's live grants
+	 * are no newer than it (what its Disconnect revokes). A name row is the newest grant of that name, plus grants (that
+	 * one first, then every older grant of the name, shown folded) and total, how many grants "Disconnect all" removes.
+	 *
+	 * @return list<array{grant_id: int, user_id: int, app: string, user: string, client: string, connected: string, last_used: ?string, abilities: string[], role: string, gate: bool, opens: bool, reconnect: string[], count: int, grants: list<array>, total: int}>
 	 */
 	public static function rows( int $viewer_id ): array {
 		if ( ! self::may_view( $viewer_id ) ) {
@@ -54,99 +57,115 @@ final class Connections {
 		global $wpdb;
 		$all = user_can( $viewer_id, 'manage_options' );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$grants = $wpdb->get_results(
+		$grants  = $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT id, user_id, client_name, abilities, created_at, last_used, publish_on FROM %i WHERE revoked_at IS NULL AND (%d = 1 OR user_id = %d) ORDER BY id DESC',
+				'SELECT id, user_id, client_id, client_name, abilities, created_at, last_used, publish_on, role, memory_levels FROM %i WHERE revoked_at IS NULL AND (%d = 1 OR user_id = %d) ORDER BY id DESC',
 				self::table(),
 				(int) $all,
 				$viewer_id
 			)
 		);
-		$count  = array();
+		$rows    = array();
+		$clients = array();
+		$listed  = array_column( Features::approvals( Features::listed() ), 'name' );
 		foreach ( $grants as $g ) {
-			$key           = $g->user_id . '|' . $g->client_name;
-			$count[ $key ] = ( $count[ $key ] ?? 0 ) + 1;
-		}
-		$rows   = array();
-		$seen   = array();
-		$listed = array_column( Features::approvals( Features::listed() ), 'name' );
-		foreach ( $grants as $g ) {
-			$key          = $g->user_id . '|' . $g->client_name;
-			$user         = get_userdata( (int) $g->user_id );
-			$approved     = json_decode( (string) $g->abilities, true );
-			$served       = is_array( $approved ) ? Features::served_names( $approved ) : array();
-			$rows[]       = array(
+			// What Disconnect revokes is keyed as ids() does, by owner and client_id: a client's name can change between grants.
+			$client             = $g->user_id . '|' . $g->client_id;
+			$clients[ $client ] = ( $clients[ $client ] ?? 0 ) + 1;
+			$user               = get_userdata( (int) $g->user_id );
+			$approved           = json_decode( (string) $g->abilities, true );
+			$served             = is_array( $approved ) ? Features::served_names( $approved ) : array();
+			$rows[]             = array(
 				'grant_id'  => (int) $g->id,
 				'user_id'   => (int) $g->user_id,
 				'app'       => (string) $g->client_name,
 				'user'      => $user ? (string) $user->display_name : '',
+				'client'    => (string) $g->client_id,
 				'connected' => (string) $g->created_at,
 				'last_used' => null === $g->last_used ? null : (string) $g->last_used,
-				'abilities' => Features::for_grant( $served, $g->publish_on ),
+				'abilities' => Features::for_grant( $served, Ceiling::can_publish( (string) $g->role ) ? $g->publish_on : null ),
+				'role'      => (string) $g->role,
+				'memory'    => Levels::holds_memory( $approved ),
+				'levels'    => Levels::decode( $g->memory_levels ),
+				'gate'      => null !== $g->publish_on,
+				'opens'     => Ceiling::can_publish( (string) $g->role ),
 				// Listed now but not served: a new tool, a moved one, another provider, or one turned destructive.
-				// Publishing has its own line, so it is not named here.
+				// Publishing has its own control, so it is not counted here.
 				'reconnect' => array_values( array_diff( $listed, $served, Features::publish_tools() ) ),
-				'publish'   => null !== $g->publish_on ? 'on' : ( array_intersect( Features::publish_tools(), $served ) ? 'off' : 'reconnect' ),
-				'older'     => isset( $seen[ $key ] ) ? 0 : $count[ $key ] - 1,
+				'key'       => $client,
 			);
-			$seen[ $key ] = true;
 		}
-		return $rows;
+		$names = array();
+		foreach ( $rows as $r ) {
+			// Newest first, so this counts the client's grants at or below this one: exactly what ids() revokes.
+			$r['count'] = $clients[ $r['key'] ]--;
+			unset( $r['key'] );
+			// Grouped in PHP: the column's collation would group names that differ only in case.
+			$names[ $r['user_id'] . '|' . $r['app'] ][] = $r;
+		}
+		return array_values(
+			array_map(
+				static fn( $group ) => $group[0] + array(
+					'grants' => $group,
+					'total'  => count( $group ),
+				),
+				$names
+			)
+		);
 	}
 
 	/**
-	 * Revokes one grant the viewer may act on. Someone else's grant reads exactly like one that does not exist.
+	 * The ids of the live grants Disconnect revokes, no newer than $grant (so a connection made after the page was
+	 * shown is never caught): that client's, or with $by_name every client of that name.
 	 *
-	 * @return true|WP_Error
+	 * @return list<int>
 	 */
-	public static function disconnect( int $grant_id, int $viewer_id ): bool|WP_Error {
-		$grant = self::allowed( $grant_id, $viewer_id );
-		if ( is_wp_error( $grant ) ) {
-			return $grant;
-		}
-		return Tokens::revoke_grant( $grant_id ) ? true : Tokens::revoke_failed();
-	}
-
-	/**
-	 * Revokes the grant owner's live grants that are older than this one and carry exactly the same app name, keeping
-	 * this one. Only older ones, so a connection made after the page was shown is never caught. Returns how many, or a
-	 * server_error when any of them could not be revoked (the rest are still tried).
-	 */
-	public static function disconnect_older( int $grant_id, int $viewer_id ): int|WP_Error {
-		$grant = self::allowed( $grant_id, $viewer_id );
-		if ( is_wp_error( $grant ) ) {
-			return $grant;
-		}
+	private static function ids( \stdClass $grant, bool $by_name = false ): array {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$older = $wpdb->get_results( $wpdb->prepare( 'SELECT id, client_name FROM %i WHERE user_id = %d AND id < %d AND revoked_at IS NULL', self::table(), $grant->user_id, $grant_id ) );
-		$n     = 0;
-		$ok    = true;
-		foreach ( $older as $g ) {
-			// Compared in PHP: the column's collation would match names that differ only in case.
-			if ( $g->client_name === $grant->client_name ) {
-				$ok = Tokens::revoke_grant( (int) $g->id ) && $ok;
-				++$n;
-			}
+		$same = $wpdb->get_results( $wpdb->prepare( 'SELECT id, client_id, client_name FROM %i WHERE user_id = %d AND id <= %d AND revoked_at IS NULL', self::table(), $grant->user_id, $grant->id ) );
+		return array_map( static fn( $g ) => (int) $g->id, array_values( array_filter( $same, static fn( $g ) => $by_name ? $g->client_name === $grant->client_name : $g->client_id === $grant->client_id ) ) );
+	}
+
+	/**
+	 * Revokes the live grants of one connection the viewer may act on (that client's; with $by_name, every client of
+	 * that name), and returns how many; a server_error when any could not be revoked (the rest are still tried).
+	 * Someone else's grant reads exactly like one that does not exist.
+	 */
+	public static function disconnect( int $grant_id, int $viewer_id, bool $by_name = false ): int|WP_Error {
+		$grant = self::allowed( $grant_id, $viewer_id );
+		if ( is_wp_error( $grant ) ) {
+			return $grant;
 		}
-		return $ok ? $n : Tokens::revoke_failed();
+		$ids = self::ids( $grant, $by_name );
+		$ok  = true;
+		foreach ( $ids as $id ) {
+			$ok = Tokens::revoke_grant( $id ) && $ok;
+		}
+		return $ok ? count( $ids ) : Tokens::revoke_failed();
 	}
 
-	/** On admin_post_aiwm_disconnect. */
+	/** On admin_post_aiwm_disconnect: one client. */
 	public static function handle_disconnect(): void {
-		$id = self::posted_grant();
-		check_admin_referer( 'aiwm_disconnect_' . $id );
-		$grant = self::allowed( $id, get_current_user_id() );
-		$n     = is_wp_error( $grant ) ? 0 : Publish::scheduled_count( $id, (int) $grant->user_id ); // Counted before it goes.
-		$r     = self::disconnect( $id, get_current_user_id() );
-		self::finish( true === $r ? $n : $r, 'disconnected' );
+		self::disconnect_posted( 'aiwm_disconnect', false );
 	}
 
-	/** On admin_post_aiwm_disconnect_older. */
-	public static function handle_disconnect_older(): void {
+	/** On admin_post_aiwm_disconnect_all: every client of that name. */
+	public static function handle_disconnect_all(): void {
+		self::disconnect_posted( 'aiwm_disconnect_all', true );
+	}
+
+	/** Checks the action's nonce, disconnects, and redirects with how many posts it still has scheduled. */
+	private static function disconnect_posted( string $action, bool $by_name ): void {
 		$id = self::posted_grant();
-		check_admin_referer( 'aiwm_disconnect_older_' . $id );
-		self::finish( self::disconnect_older( $id, get_current_user_id() ), 'older' );
+		check_admin_referer( $action . '_' . $id );
+		$grant = self::allowed( $id, get_current_user_id() );
+		$n     = 0;
+		foreach ( is_wp_error( $grant ) ? array() : self::ids( $grant, $by_name ) as $g ) {
+			$n += Publish::scheduled_count( $g, (int) $grant->user_id ); // Counted before they go.
+		}
+		$r = self::disconnect( $id, get_current_user_id(), $by_name );
+		self::finish( is_wp_error( $r ) ? $r : $n, 'disconnected' );
 	}
 
 	/** On admin_post_aiwm_features: every registered feature gets an explicit switch, on where its box was ticked. */
@@ -167,43 +186,181 @@ final class Connections {
 	}
 
 	/**
-	 * Switches publishing on or off for one connection. Only its own person switches it on, and only while the feature
-	 * is on site-wide, they may publish posts and the connection approved publishing when it connected. An
-	 * administrator may switch anyone's off. Returns, on switching off, how many posts it still has scheduled.
+	 * Sets what one grant may do: exactly that one, as its row shows it. Its own person, or an administrator, may set it,
+	 * and never above what the person themselves may do. It holds from the connection's next tool call. Lowered to one
+	 * that cannot publish, it returns how many posts it scheduled that will still go live: they are left as they are.
+	 *
+	 * The internal publish gate (publish_on) moves in the same UPDATE: a role without publish_posts closes it. It opens
+	 * only when the person themselves raises their own grant from a role without publish_posts to one with it, while
+	 * publishing is on site-wide. A save between publishing roles leaves it as it was; open_publishing() is the
+	 * deliberate way. A publish needs the gate AND the ceiling.
+	 *
+	 * @param mixed $role The ceiling asked for, as posted.
+	 * @return true|int|WP_Error
 	 */
-	public static function set_publish( int $grant_id, int $viewer_id, bool $on ): int|WP_Error {
+	public static function set_role( int $grant_id, int $viewer_id, mixed $role ): bool|int|WP_Error {
 		$grant = self::allowed( $grant_id, $viewer_id );
 		if ( is_wp_error( $grant ) ) {
 			return $grant;
 		}
-		if ( $on && ( (int) $grant->user_id !== $viewer_id || ! Features::is_on( 'publish' ) || ! user_can( $viewer_id, 'publish_posts' )
-			|| 'off' !== ( array_column( self::rows( $viewer_id ), 'publish', 'grant_id' )[ $grant_id ] ?? null ) ) ) {
+		if ( ! Ceiling::allows( (int) $grant->user_id, $role ) ) {
+			return new WP_Error( 'aiwm_forbidden', __( 'That is not something this app can be allowed: it is above what its person may do.', 'ai-with-me' ) );
+		}
+		$open = (int) $grant->user_id === $viewer_id && Features::is_on( 'publish' ) && ! Ceiling::can_publish( (string) $grant->role );
+		$gate = ! Ceiling::can_publish( $role ) ? 'NULL' : ( $open ? 'COALESCE(publish_on, UTC_TIMESTAMP())' : 'publish_on' );
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $gate is one of three fixed strings.
+		$ok = $wpdb->query( $wpdb->prepare( "UPDATE %i SET role = %s, publish_on = {$gate} WHERE id = %d AND user_id = %d AND revoked_at IS NULL", self::table(), $role, $grant->id, $grant->user_id ) );
+		if ( false === $ok ) {
+			return new WP_Error( 'aiwm_server_error', __( 'AI With Me: internal error: what the app may do could not be saved.', 'ai-with-me' ), array( 'status' => 500 ) );
+		}
+		return Ceiling::can_publish( $role ) ? true : Publish::scheduled_count( (int) $grant->id, (int) $grant->user_id );
+	}
+
+	/**
+	 * "Let it publish": opens the publish gate of exactly one grant, whose role may publish. Only its own person, only
+	 * while they may publish posts themselves and publishing is on site-wide.
+	 *
+	 * @return true|WP_Error
+	 */
+	public static function open_publishing( int $grant_id, int $viewer_id ): bool|WP_Error {
+		$grant = self::allowed( $grant_id, $viewer_id );
+		if ( is_wp_error( $grant ) ) {
+			return $grant;
+		}
+		if ( (int) $grant->user_id !== $viewer_id || ! Ceiling::can_publish( (string) $grant->role ) || ! Features::is_on( 'publish' ) || ! user_can( (int) $grant->user_id, 'publish_posts' ) ) {
 			return new WP_Error( 'aiwm_forbidden', __( 'Publishing cannot be switched on for this connection.', 'ai-with-me' ) );
 		}
 		global $wpdb;
-		$sql = $on
-			? $wpdb->prepare( 'UPDATE %i SET publish_on = %s WHERE id = %d AND user_id = %d AND revoked_at IS NULL', self::table(), gmdate( 'Y-m-d H:i:s' ), $grant_id, $grant->user_id )
-			: $wpdb->prepare( 'UPDATE %i SET publish_on = NULL WHERE id = %d AND user_id = %d', self::table(), $grant_id, $grant->user_id ); // A real NULL: null through %s would store a zero date.
-		$ok  = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- prepared just above.
+		// role <> 'drafts': a lowering landing between the read above and this write keeps the gate closed.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ok = $wpdb->query( $wpdb->prepare( "UPDATE %i SET publish_on = COALESCE(publish_on, UTC_TIMESTAMP()) WHERE id = %d AND user_id = %d AND revoked_at IS NULL AND role <> 'drafts'", self::table(), $grant->id, $viewer_id ) );
 		if ( false === $ok ) {
 			return new WP_Error( 'aiwm_server_error', __( 'AI With Me: internal error: publishing could not be switched.', 'ai-with-me' ), array( 'status' => 500 ) );
 		}
-		return $on ? 0 : Publish::scheduled_count( $grant_id, (int) $grant->user_id );
+		return true;
 	}
 
-	/** On admin_post_aiwm_publish_on. */
-	public static function handle_publish_on(): void {
+	/** On admin_post_aiwm_open_publishing: "Let it publish". */
+	public static function handle_open_publishing(): void {
 		$id = self::posted_grant();
-		check_admin_referer( 'aiwm_publish_on_' . $id );
-		$r = self::set_publish( $id, get_current_user_id(), true );
-		self::finish( is_wp_error( $r ) ? $r : true, 'publish_on' );
+		check_admin_referer( 'aiwm_open_publishing_' . $id );
+		self::finish( self::open_publishing( $id, get_current_user_id() ), 'publishing_opened' );
 	}
 
-	/** On admin_post_aiwm_publish_off. */
-	public static function handle_publish_off(): void {
+	/**
+	 * Sets which notes one grant can see (#113): exactly that one, as May do does. Its own person
+	 * or an administrator, but only its own person adds a level; only known levels, never Team or shared, and never
+	 * none.
+	 *
+	 * @param mixed $levels The levels asked for, as posted.
+	 * @return true|WP_Error
+	 */
+	public static function set_levels( int $grant_id, int $viewer_id, mixed $levels ): bool|WP_Error {
+		$grant = self::allowed( $grant_id, $viewer_id );
+		if ( is_wp_error( $grant ) ) {
+			return $grant;
+		}
+		if ( array() === $levels ) {
+			return new WP_Error( 'aiwm_forbidden', Consent::no_levels() );
+		}
+		$levels = Consent::posted_levels( $levels );
+		if ( null === $levels ) {
+			return new WP_Error( 'aiwm_forbidden', Levels::choose( __( 'this app', 'ai-with-me' ) ) );
+		}
+		// Only its own person adds a level, as only they raise May do: anyone else may only remove one.
+		if ( (int) $grant->user_id !== $viewer_id && array() !== array_diff( $levels, Levels::decode( $grant->memory_levels ) ) ) {
+			return new WP_Error( 'aiwm_forbidden', __( 'Only its own person can let this app see more.', 'ai-with-me' ) );
+		}
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ok = $wpdb->query( $wpdb->prepare( 'UPDATE %i SET memory_levels = %s WHERE id = %d AND user_id = %d AND revoked_at IS NULL', self::table(), (string) wp_json_encode( $levels ), $grant->id, $grant->user_id ) );
+		if ( false === $ok ) {
+			return new WP_Error( 'aiwm_server_error', __( 'AI With Me: internal error: what the app can see could not be saved.', 'ai-with-me' ), array( 'status' => 500 ) );
+		}
+		return true;
+	}
+
+	/** On admin_post_aiwm_levels. */
+	public static function handle_levels(): void {
 		$id = self::posted_grant();
-		check_admin_referer( 'aiwm_publish_off_' . $id );
-		self::finish( self::set_publish( $id, get_current_user_id(), false ), 'publish_off' );
+		check_admin_referer( 'aiwm_levels_' . $id );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- compared exactly with the known levels.
+		$levels = isset( $_POST['levels'] ) ? wp_unslash( $_POST['levels'] ) : array();
+		self::finish( self::set_levels( $id, get_current_user_id(), $levels ), 'levels' );
+	}
+
+	/** On admin_post_aiwm_role. */
+	public static function handle_role(): void {
+		$id = self::posted_grant();
+		check_admin_referer( 'aiwm_role_' . $id );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- compared exactly with the four ceilings.
+		$role = isset( $_POST['role'] ) && is_string( $_POST['role'] ) ? wp_unslash( $_POST['role'] ) : null;
+		self::finish( self::set_role( $id, get_current_user_id(), $role ), 'role' );
+	}
+
+	/**
+	 * Saves the viewer's own default for the Allow screen. Never above their own role.
+	 *
+	 * @param mixed $role The ceiling asked for, as posted.
+	 * @return true|WP_Error
+	 */
+	public static function set_allow_default( int $viewer_id, mixed $role ): bool|WP_Error {
+		if ( ! self::may_view( $viewer_id ) || ! Ceiling::allows( $viewer_id, $role ) ) {
+			return new WP_Error( 'aiwm_forbidden', __( 'That is not something an app can be allowed: it is above what you may do.', 'ai-with-me' ) );
+		}
+		// false also means "unchanged", so it is read back rather than trusted.
+		update_user_meta( $viewer_id, Ceiling::DEFAULT_META, $role );
+		if ( get_user_meta( $viewer_id, Ceiling::DEFAULT_META, true ) !== $role ) {
+			return new WP_Error( 'aiwm_server_error', __( 'AI With Me: internal error: the default could not be saved.', 'ai-with-me' ), array( 'status' => 500 ) );
+		}
+		return true;
+	}
+
+	/** On admin_post_aiwm_allow_default. */
+	public static function handle_allow_default(): void {
+		check_admin_referer( 'aiwm_allow_default' );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- compared exactly with the four ceilings.
+		$role = isset( $_POST['role'] ) && is_string( $_POST['role'] ) ? wp_unslash( $_POST['role'] ) : null;
+		self::finish( self::set_allow_default( get_current_user_id(), $role ), 'allow_default' );
+	}
+
+	/**
+	 * On aiwm_connect_card_roles: the four ceilings as cards, the viewer's Allow-screen default checked. Each card is a
+	 * submit button, so a click saves with no script; one above the viewer's own role is disabled.
+	 */
+	public static function allow_default_cards(): void {
+		$viewer = get_current_user_id();
+		if ( ! self::may_view( $viewer ) ) {
+			return;
+		}
+		$cards  = array(
+			'drafts'        => array( __( 'Drafts only', 'ai-with-me' ), __( 'Writes drafts you publish', 'ai-with-me' ) ),
+			'author'        => array( __( 'Author', 'ai-with-me' ), __( 'Publishes its own posts', 'ai-with-me' ) ),
+			'editor'        => array( __( 'Editor', 'ai-with-me' ), __( 'Edits any post or page', 'ai-with-me' ) ),
+			'administrator' => array( __( 'Administrator', 'ai-with-me' ), __( 'Everything you can do', 'ai-with-me' ) ),
+		);
+		$picked = Ceiling::preselect( $viewer );
+		printf(
+			'<style>.aiwm-roles{display:flex;gap:8px;flex-wrap:wrap}.aiwm-roles button{display:flex;flex-direction:column;gap:2px;text-align:left;min-height:56px;padding:10px 14px;border-radius:12px;font-size:14px;border:1px solid #d2d2d7;background:#fff;color:#1d1d1f;cursor:pointer}'
+			. '.aiwm-roles button[aria-checked=true]{border-color:#0071e3;background:#e8f2fc}.aiwm-roles button:disabled{opacity:.5;cursor:not-allowed}.aiwm-roles .w{font-size:13px;opacity:.85}</style>'
+			. '<form method="post" action="%s"><input type="hidden" name="action" value="aiwm_allow_default"><p><strong>%s</strong></p><div class="aiwm-roles" role="radiogroup" aria-label="%s">',
+			esc_url( admin_url( 'admin-post.php' ) ),
+			esc_html__( 'When it asks you to Allow, this app may:', 'ai-with-me' ),
+			esc_attr__( 'What this app may do', 'ai-with-me' )
+		);
+		wp_nonce_field( 'aiwm_allow_default' );
+		foreach ( $cards as $role => $text ) {
+			printf(
+				'<button type="submit" name="role" value="%s" role="radio" aria-checked="%s"%s><span style="font-weight:600">%s</span><span class="w">%s</span></button>',
+				esc_attr( $role ),
+				$picked === $role ? 'true' : 'false',
+				disabled( ! Ceiling::allows( $viewer, $role ), true, false ),
+				esc_html( $text[0] ),
+				esc_html( $text[1] )
+			);
+		}
+		echo '</div></form>';
 	}
 
 	/** On admin_post_aiwm_publish_undo. */
@@ -213,102 +370,186 @@ final class Connections {
 		self::finish( Publish::undo( $id, get_current_user_id() ), 'undone' );
 	}
 
-	/** The page. */
-	public static function render(): void {
-		$viewer = get_current_user_id();
-		if ( ! self::may_view( $viewer ) ) {
-			return;
+	/** Whether the viewer has a live connection; for an administrator, whether anyone has. */
+	public static function has_live( int $viewer_id ): bool {
+		if ( ! self::may_view( $viewer_id ) ) {
+			return false;
 		}
-		echo '<div class="wrap"><h1>' . esc_html__( 'AI connections', 'ai-with-me' ) . '</h1>';
-		self::notice();
-		echo '<p>' . esc_html__( 'Your AI app writes drafts by default. It publishes only when you switch publishing on for it below.', 'ai-with-me' ) . '</p>';
-		printf(
-			'<h2>%s</h2><p>%s <code>%s</code></p>',
-			esc_html__( 'How to connect', 'ai-with-me' ),
-			esc_html__( 'In your AI app, add a custom connector (MCP server) with this address, then sign in here when it asks:', 'ai-with-me' ),
-			esc_html( Server::url() )
-		);
-		self::table_of( self::rows( $viewer ) );
-		Publish::render_record( $viewer );
-		if ( current_user_can( 'manage_options' ) ) {
-			self::features_form();
-		}
-		echo '</div>';
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE revoked_at IS NULL AND (%d = 1 OR user_id = %d) LIMIT 1', self::table(), (int) user_can( $viewer_id, 'manage_options' ), $viewer_id ) );
 	}
 
-	/** @param list<array> $rows Rows as rows() returns them. */
-	private static function table_of( array $rows ): void {
-		echo '<h2>' . esc_html__( 'Connected apps', 'ai-with-me' ) . '</h2>';
-		if ( array() === $rows ) {
-			echo '<p>' . esc_html__( 'No AI app is connected.', 'ai-with-me' ) . '</p>';
-			return;
+	/** On wp_ajax_aiwm_connected: the first-run page asks this every few seconds, and moves on once it says true. */
+	public static function handle_connected(): void {
+		check_ajax_referer( 'aiwm_connected' );
+		if ( ! current_user_can( 'edit_posts' ) ) {
+			wp_send_json_error( null, 403 );
 		}
-		printf(
-			'<table class="widefat striped"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th>%s</th><th>%s</th><th></th></tr></thead><tbody>',
-			esc_html__( 'App', 'ai-with-me' ),
-			esc_html__( 'Person', 'ai-with-me' ),
-			esc_html__( 'Connected', 'ai-with-me' ),
-			esc_html__( 'Last used', 'ai-with-me' ),
-			esc_html__( 'Can use', 'ai-with-me' )
-		);
-		$label = static fn( $name ) => wp_has_ability( $name ) ? wp_get_ability( $name )->get_label() : $name;
-		foreach ( $rows as $row ) {
-			$labels = array_map( $label, $row['abilities'] );
-			printf(
-				'<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s',
-				esc_html( $row['app'] ),
-				esc_html( $row['user'] ),
-				esc_html( self::when( $row['connected'] ) ),
-				esc_html( null === $row['last_used'] ? __( 'Never', 'ai-with-me' ) : self::when( $row['last_used'] ) ),
-				esc_html( array() === $labels ? __( 'Nothing switched on', 'ai-with-me' ) : implode( ', ', $labels ) )
-			);
-			if ( array() !== $row['reconnect'] ) {
-				/* translators: %s: tool names, separated by commas. */
-				$hint = sprintf( __( 'Some tools need you to connect again: %s.', 'ai-with-me' ), implode( ', ', array_map( $label, $row['reconnect'] ) ) );
-				printf( '<p class="description">%s</p>', esc_html( $hint ) );
+		wp_send_json_success( array( 'connected' => self::has_live( get_current_user_id() ) ) );
+	}
+
+	/** "Last used today", "Last used 3 days ago", or "Never used", in the site's time zone. */
+	public static function last_used( ?string $gmt ): string {
+		if ( null === $gmt ) {
+			return __( 'Never used', 'ai-with-me' );
+		}
+		$days = intdiv( (int) strtotime( wp_date( 'Y-m-d' ) ) - (int) strtotime( (string) wp_date( 'Y-m-d', (int) strtotime( $gmt . ' UTC' ) ) ), DAY_IN_SECONDS );
+		/* translators: %d: how many days. */
+		return $days <= 0 ? __( 'Last used today', 'ai-with-me' ) : sprintf( _n( 'Last used %d day ago', 'Last used %d days ago', $days, 'ai-with-me' ), $days );
+	}
+
+	/**
+	 * The row's controls slot, escaped, between Last used and Disconnect: what the app may do.
+	 *
+	 * @param array $row A row as rows() returns it.
+	 */
+	public static function row_controls( array $row ): string {
+		ob_start();
+		self::role_select( $row );
+		if ( $row['memory'] && Features::is_on( 'memory' ) ) {
+			self::levels_ticks( $row );
+		}
+		// Only in the odd state: a role that may publish with its gate closed. Nothing shows normally.
+		if ( ! $row['gate'] && $row['opens'] && Features::is_on( 'publish' ) && user_can( $row['user_id'], 'publish_posts' ) ) {
+			printf( '<span class="description aiwm-not-publishing">%s', esc_html__( "Can't publish yet.", 'ai-with-me' ) );
+			if ( get_current_user_id() === $row['user_id'] ) {
+				echo ' ';
+				self::button( 'aiwm_open_publishing', $row['grant_id'], __( 'Let it publish', 'ai-with-me' ), 'aiwm-text-button' );
 			}
-			echo '</td><td>';
-			self::publish_switch( $row );
-			self::button( 'aiwm_disconnect', $row['grant_id'], __( 'Disconnect', 'ai-with-me' ) );
-			if ( $row['older'] > 0 ) {
-				/* translators: %d: how many older connections. */
-				self::button( 'aiwm_disconnect_older', $row['grant_id'], sprintf( _n( 'Disconnect %d older', 'Disconnect %d older', $row['older'], 'ai-with-me' ), $row['older'] ) );
-			}
-			echo '</td></tr>';
+			echo '</span> ';
 		}
-		echo '</tbody></table>';
+		return (string) ob_get_clean();
 	}
 
-	/** The publish switch: shown while the feature is on and the connection's person may publish. */
-	private static function publish_switch( array $row ): void {
-		if ( ! Features::is_on( 'publish' ) || ! user_can( $row['user_id'], 'publish_posts' ) ) {
-			return;
+	/**
+	 * A small Reconnect link to the Connect card, picking that app's pill, when the row's newest grant lacks tools it
+	 * would get by connecting again; else ''.
+	 *
+	 * @param array $row A row as rows() returns it.
+	 */
+	public static function reconnect_link( array $row ): string {
+		if ( array() === $row['reconnect'] ) {
+			return '';
 		}
-		if ( 'on' === $row['publish'] ) {
-			self::button( 'aiwm_publish_off', $row['grant_id'], __( 'Stop publishing', 'ai-with-me' ) );
-		} elseif ( get_current_user_id() === $row['user_id'] && 'off' === $row['publish'] ) {
-			self::button( 'aiwm_publish_on', $row['grant_id'], __( 'Let it publish', 'ai-with-me' ) );
-		} elseif ( get_current_user_id() === $row['user_id'] ) {
-			printf( '<p class="description">%s</p>', esc_html__( 'Connect this app again to use publishing.', 'ai-with-me' ) );
-		}
+		$slug = array_search( strtolower( $row['app'] ), array_map( 'strtolower', array_column( Steps::apps(), 'name' ) ), true );
+		return sprintf(
+			'<a href="#connect" class="aiwm-reconnect" data-aiwm-reconnect="%s">%s</a>',
+			esc_attr( false === $slug ? '' : (string) array_keys( Steps::apps() )[ $slug ] ),
+			/* translators: %s: an AI app's name. */
+			esc_html( sprintf( __( 'Reconnect %s', 'ai-with-me' ), $row['app'] ) )
+		);
 	}
 
-	/** A one-button form for an admin-post action on one id, with its nonce. */
-	public static function button( string $action, int $grant_id, string $label ): void {
+	/**
+	 * Disconnect for a grant's row, escaped: it revokes that client's grants up to this one, so the browser asks first,
+	 * with the count when that is more than one.
+	 *
+	 * @param array $row A grant row, as rows() returns it or one of its grants.
+	 */
+	public static function disconnect_button( array $row ): string {
+		$ask = $row['count'] > 1
+			/* translators: 1: how many connections, 2: an AI app's name. */
+			? sprintf( __( 'Disconnect %1$d %2$s connections? This one shares its app registration with the others.', 'ai-with-me' ), $row['count'], $row['app'] )
+			/* translators: %s: an AI app's name. */
+			: sprintf( __( 'Disconnect %s?', 'ai-with-me' ), $row['app'] );
+		ob_start();
+		self::button( 'aiwm_disconnect', $row['grant_id'], __( 'Disconnect', 'ai-with-me' ), 'aiwm-text-button', $ask );
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * "Disconnect all <name>" for a name row with more than one client, escaped; '' otherwise. It asks first, with the
+	 * count of connections that go.
+	 *
+	 * @param array $row A name row, as rows() returns it.
+	 */
+	public static function disconnect_all_button( array $row ): string {
+		if ( $row['total'] < 2 ) {
+			return '';
+		}
+		ob_start();
+		self::button(
+			'aiwm_disconnect_all',
+			$row['grant_id'],
+			/* translators: %s: an AI app's name. */
+			sprintf( __( 'Disconnect all %s', 'ai-with-me' ), $row['app'] ),
+			'aiwm-text-button',
+			/* translators: 1: how many connections, 2: an AI app's name. */
+			sprintf( __( 'Disconnect all %1$d %2$s connections?', 'ai-with-me' ), $row['total'], $row['app'] )
+		);
+		return (string) ob_get_clean();
+	}
+
+	/** "May do": the connection's role ceiling, in its own form. A role above its person's is offered disabled. */
+	private static function role_select( array $row ): void {
+		$labels = array(
+			'drafts'        => __( 'Drafts only', 'ai-with-me' ),
+			'author'        => __( 'Author', 'ai-with-me' ),
+			'editor'        => __( 'Editor', 'ai-with-me' ),
+			'administrator' => __( 'Administrator', 'ai-with-me' ),
+		);
+		$id     = 'aiwm-role-' . $row['grant_id'];
 		printf(
-			'<form method="post" action="%s" style="display:inline"><input type="hidden" name="action" value="%s"><input type="hidden" name="grant_id" value="%d">',
+			'<form method="post" action="%s" class="aiwm-role" data-aiwm-role style="display:inline"><input type="hidden" name="action" value="aiwm_role"><input type="hidden" name="grant_id" value="%d"><label for="%s">%s</label> <select id="%s" name="role">',
 			esc_url( admin_url( 'admin-post.php' ) ),
+			(int) $row['grant_id'],
+			esc_attr( $id ),
+			esc_html__( 'May do', 'ai-with-me' ),
+			esc_attr( $id )
+		);
+		foreach ( $labels as $role => $label ) {
+			// The stored one stays selectable, so the select never shows a value it would not send.
+			$above = $role !== $row['role'] && ! Ceiling::allows( $row['user_id'], $role );
+			printf( '<option value="%s"%s%s>%s</option>', esc_attr( $role ), selected( $row['role'], $role, false ), disabled( $above, true, false ), esc_html( $label ) );
+		}
+		echo '</select>';
+		wp_nonce_field( 'aiwm_role_' . $row['grant_id'] );
+		// admin.js saves on change; without a script the form submits with this button.
+		printf(
+			' <noscript><button type="submit" class="aiwm-text-button">%s</button></noscript><span class="aiwm-saved" role="status" hidden>&#10003; %s</span></form> ',
+			esc_html__( 'Save', 'ai-with-me' ),
+			esc_html__( 'Saved', 'ai-with-me' )
+		);
+	}
+
+	/** "Can see": the connection's memory levels as ticks in their own form, saved on change by admin.js. */
+	private static function levels_ticks( array $row ): void {
+		printf(
+			'<form method="post" action="%s" class="aiwm-levels" data-aiwm-role><input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="%d"><span>%s</span>',
+			esc_url( admin_url( 'admin-post.php' ) ),
+			(int) $row['grant_id'],
+			esc_html__( 'Can see', 'ai-with-me' )
+		);
+		foreach ( Levels::labels() as $level => $label ) {
+			$held = in_array( $level, $row['levels'], true );
+			// Someone else's connection: a held level can be unticked, one it lacks cannot be ticked.
+			printf( '<label><input type="checkbox" name="levels[]" value="%s"%s%s> %s</label>', esc_attr( $level ), checked( $held, true, false ), disabled( ! $held && get_current_user_id() !== $row['user_id'], true, false ), esc_html( $label ) );
+		}
+		wp_nonce_field( 'aiwm_levels_' . $row['grant_id'] );
+		printf(
+			' <noscript><button type="submit" class="aiwm-text-button">%s</button></noscript><span class="aiwm-saved" role="status" hidden>&#10003; %s</span></form> ',
+			esc_html__( 'Save', 'ai-with-me' ),
+			esc_html__( 'Saved', 'ai-with-me' )
+		);
+	}
+
+	/** A one-button form for an admin-post action on one id, with its nonce; $confirm, when given, is asked first. */
+	public static function button( string $action, int $grant_id, string $label, string $css_class = 'button', string $confirm = '' ): void {
+		printf(
+			'<form method="post" action="%s" style="display:inline"%s><input type="hidden" name="action" value="%s"><input type="hidden" name="grant_id" value="%d">',
+			esc_url( admin_url( 'admin-post.php' ) ),
+			'' === $confirm ? '' : ' data-aiwm-confirm="' . esc_attr( $confirm ) . '"',
 			esc_attr( $action ),
 			(int) $grant_id
 		);
 		wp_nonce_field( $action . '_' . $grant_id );
-		printf( '<button type="submit" class="button">%s</button></form> ', esc_html( $label ) );
+		printf( '<button type="submit" class="%s">%s</button></form> ', esc_attr( $css_class ), esc_html( $label ) );
 	}
 
-	private static function features_form(): void {
+	public static function features_form(): void {
 		printf(
-			'<h2>%s</h2><p>%s</p><form method="post" action="%s"><input type="hidden" name="action" value="aiwm_features">',
-			esc_html__( 'Features', 'ai-with-me' ),
+			'<p>%s</p><form method="post" action="%s"><input type="hidden" name="action" value="aiwm_features">',
 			esc_html__( 'Switching a feature off stops every connected app using it at once. Switching it back on restores it for connections that had approved it.', 'ai-with-me' ),
 			esc_url( admin_url( 'admin-post.php' ) )
 		);
@@ -322,12 +563,13 @@ final class Connections {
 				$f['slug']
 			);
 			printf(
-				'<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="aiwm_features[%2$s]" value="1" %3$s> %4$s</label> %5$s</td></tr>',
+				'<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="aiwm_features[%2$s]" value="1" %3$s> %4$s</label> %5$s%6$s</td></tr>',
 				esc_html( $f['label'] ),
 				esc_attr( $f['id'] ),
 				checked( Features::is_on( $f['id'] ), true, false ),
 				esc_html( $f['consent'] ),
-				esc_html( $from )
+				esc_html( $from ),
+				'publish' === $f['id'] ? ' <a href="#aiwm-apps">' . esc_html__( 'Set what each app may do', 'ai-with-me' ) . '</a>' : ''
 			);
 		}
 		echo '</tbody></table>';
@@ -336,29 +578,32 @@ final class Connections {
 	}
 
 	/** The result of the last action, from a fixed set of messages. */
-	private static function notice(): void {
+	public static function notice(): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- display only, of fixed strings.
 		$done = isset( $_GET['aiwm_done'] ) ? sanitize_key( $_GET['aiwm_done'] ) : '';
 		$n    = isset( $_GET['aiwm_n'] ) ? absint( $_GET['aiwm_n'] ) : 0;
 		// phpcs:enable
 		$messages = array(
-			'disconnected' => __( 'Disconnected.', 'ai-with-me' ),
-			/* translators: %d: how many connections. */
-			'older'        => sprintf( _n( 'Disconnected %d older connection.', 'Disconnected %d older connections.', $n, 'ai-with-me' ), $n ),
-			'features'     => __( 'Features saved.', 'ai-with-me' ),
-			'publish_on'   => __( 'Publishing is on for that app.', 'ai-with-me' ),
-			/* translators: %d: how many posts. */
-			'publish_off'  => __( 'Publishing is off for that app.', 'ai-with-me' ),
-			'undone'       => __( 'Undone.', 'ai-with-me' ),
+			'disconnected'      => __( 'Disconnected.', 'ai-with-me' ),
+			'features'          => __( 'Features saved.', 'ai-with-me' ),
+			'undone'            => __( 'Undone.', 'ai-with-me' ),
+			'role'              => __( 'Saved what that app may do. It holds from its next request.', 'ai-with-me' ),
+			'publishing_opened' => __( 'Publishing is on for that app.', 'ai-with-me' ),
+			'levels'            => __( 'Saved what that app can see. It holds from its next request.', 'ai-with-me' ),
+			'allow_default'     => __( 'Saved. The Allow screen will start from that choice.', 'ai-with-me' ),
 		);
 		if ( ! isset( $messages[ $done ] ) ) {
 			return;
 		}
 		$scheduled = '';
-		if ( $n > 0 && in_array( $done, array( 'disconnected', 'publish_off' ), true ) ) {
+		if ( $n > 0 && 'disconnected' === $done ) {
 			/* translators: %d: how many posts. */
 			$text      = sprintf( _n( '%d post it scheduled is still set to go live.', '%d posts it scheduled are still set to go live.', $n, 'ai-with-me' ), $n );
 			$scheduled = sprintf( ' %s <a href="#aiwm-publishes">%s</a>', esc_html( $text ), esc_html__( 'Undo them below.', 'ai-with-me' ) );
+		} elseif ( $n > 0 && 'role' === $done ) {
+			/* translators: %d: how many posts. */
+			$text      = sprintf( _n( '%d post it scheduled will still publish.', '%d posts it scheduled will still publish.', $n, 'ai-with-me' ), $n );
+			$scheduled = sprintf( ' %s <a href="#aiwm-publishes">%s</a>', esc_html( $text ), esc_html__( 'Undo them under Published by AI apps.', 'ai-with-me' ) );
 		}
 		printf( '<div class="notice notice-success"><p>%s%s</p></div>', esc_html( $messages[ $done ] ), $scheduled ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped above.
 	}
@@ -382,13 +627,13 @@ final class Connections {
 			);
 		}
 		$args = array(
-			'page'      => self::SLUG,
+			'page'      => Menu::SLUG,
 			'aiwm_done' => $done,
 		);
 		if ( is_int( $result ) ) {
 			$args['aiwm_n'] = $result;
 		}
-		wp_safe_redirect( add_query_arg( $args, admin_url( 'options-general.php' ) ) );
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
 		exit;
 	}
 
@@ -396,7 +641,7 @@ final class Connections {
 	private static function allowed( int $grant_id, int $viewer_id ): \stdClass|WP_Error {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$grant = self::may_view( $viewer_id ) ? $wpdb->get_row( $wpdb->prepare( 'SELECT id, user_id, client_name FROM %i WHERE id = %d AND revoked_at IS NULL', self::table(), $grant_id ) ) : null;
+		$grant = self::may_view( $viewer_id ) ? $wpdb->get_row( $wpdb->prepare( 'SELECT id, user_id, client_id, client_name, role, memory_levels FROM %i WHERE id = %d AND revoked_at IS NULL', self::table(), $grant_id ) ) : null;
 		if ( null === $grant || ( (int) $grant->user_id !== $viewer_id && ! user_can( $viewer_id, 'manage_options' ) ) ) {
 			return new WP_Error( 'aiwm_no_connection', __( 'That connection does not exist or is already disconnected.', 'ai-with-me' ) );
 		}
@@ -410,11 +655,6 @@ final class Connections {
 	private static function posted_grant(): int {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- read to name the nonce action, which is checked next.
 		return isset( $_POST['grant_id'] ) ? absint( $_POST['grant_id'] ) : 0;
-	}
-
-	/** A stored UTC datetime in the site's date and time format. */
-	private static function when( string $gmt ): string {
-		return (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $gmt . ' UTC' ) );
 	}
 
 	private static function table(): string {

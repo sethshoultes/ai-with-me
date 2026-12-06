@@ -9,10 +9,13 @@
  * @package AIWithMe
  */
 
+use AIWithMe\Admin\Connections;
 use AIWithMe\Connection;
 use AIWithMe\Features;
 use AIWithMe\Mcp\BearerAuth;
 use AIWithMe\Mcp\Server;
+use AIWithMe\OAuth\AuthCodes;
+use AIWithMe\OAuth\Ceiling;
 use AIWithMe\OAuth\Clients;
 use AIWithMe\OAuth\Metadata;
 use AIWithMe\OAuth\Tokens;
@@ -22,6 +25,8 @@ use AIWithMe\Schema;
 class McpServerTest extends WP_UnitTestCase {
 
 	use Aiwm_Feature_Fixtures;
+
+	private const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
 
 	private const ROUTE = '/' . Plugin::REST_NS . '/' . Server::ROUTE;
 
@@ -63,9 +68,10 @@ class McpServerTest extends WP_UnitTestCase {
 		parent::tear_down();
 	}
 
-	/** An access token on a new grant approving $approvals (default: everything listed now). */
-	private function token( ?array $approvals = null, ?int $user = null ): string {
-		$grant = Tokens::create_grant( $this->client_id, $user ?? $this->editor, $approvals ?? Features::approvals( Features::listed() ) );
+	/** An access token on a new grant approving $approvals (default: everything listed now), with ceiling $role. */
+	private function token( ?array $approvals = null, ?int $user = null, ?string $role = null ): string {
+		$user  = $user ?? $this->editor;
+		$grant = Tokens::create_grant( $this->client_id, $user, $approvals ?? Features::approvals( Features::listed() ), $role ?? Ceiling::highest( $user ) );
 		$this->assertGreaterThan( 0, $grant );
 		return Tokens::issue_pair( $grant, null )['access_token'];
 	}
@@ -474,7 +480,7 @@ class McpServerTest extends WP_UnitTestCase {
 
 	public function test_a_refresh_token_or_an_expired_access_token_is_401_with_no_tools(): void {
 		global $wpdb;
-		$grant = Tokens::create_grant( $this->client_id, $this->editor, Features::approvals( Features::listed() ) );
+		$grant = Tokens::create_grant( $this->client_id, $this->editor, Features::approvals( Features::listed() ), Ceiling::highest( $this->editor ) );
 		$pair  = Tokens::issue_pair( $grant, null );
 		$this->assertNotEmpty( $this->tool_names( $pair['access_token'] ), 'the control: the access token works' );
 
@@ -686,7 +692,8 @@ class McpServerTest extends WP_UnitTestCase {
 
 	public function test_connection_cannot_be_set_from_outside(): void {
 		$public = static fn( string $class ) => array_map( static fn( $m ) => $m->getName(), ( new ReflectionClass( $class ) )->getMethods( ReflectionMethod::IS_PUBLIC ) );
-		$this->assertSame( array( 'current' ), $public( Connection::class ) );
+		// memory_levels (#113) only reads the signed-in connection; nothing on Connection sets one.
+		$this->assertSame( array( 'current', 'memory_levels' ), $public( Connection::class ) );
 		$this->assertTrue( ( new ReflectionProperty( BearerAuth::class, 'connection' ) )->isPrivate() );
 		$this->assertNotContains( 'set_connection', $public( BearerAuth::class ) );
 	}
@@ -706,6 +713,8 @@ class McpServerTest extends WP_UnitTestCase {
 		$post = get_post( $result['structuredContent']['id'] );
 		$this->assertSame( 'draft', $post->post_status );
 		$this->assertSame( $this->editor, (int) $post->post_author );
+		$this->assertSame( 0, get_current_user_id(), 'signed out after the dispatch' );
+		wp_set_current_user( $this->editor ); // The expected links, as the person sees them.
 		$this->assertSame( get_edit_post_link( $post->ID, 'raw' ), $result['structuredContent']['edit_link'] );
 		$this->assertSame( get_preview_post_link( $post ), $result['structuredContent']['preview_link'] );
 	}
@@ -724,7 +733,441 @@ class McpServerTest extends WP_UnitTestCase {
 		$result = $reply['body']['result'];
 		$this->assertTrue( $result['isError'] );
 		$text = implode( "\n", array_column( $result['content'], 'text' ) );
+		wp_set_current_user( $this->editor ); // The expected link, as the person sees it; the request signed them out.
 		$this->assertStringContainsString( get_edit_post_link( $post, 'raw' ), $text );
+	}
+
+	// The role ceiling (#107): every tool call is held to it at the capability layer, never above the person.
+
+	/**
+	 * Registers the add-on tool acme/remember, which reports what its caller may do: each of $caps for the signed-in
+	 * user, and manage_options for $bystander, who is not the connection's user.
+	 *
+	 * @param string[] $caps Capabilities, or [cap, id] pairs for a meta capability on an object.
+	 * @return Closure Returns what the last call saw.
+	 */
+	private function cap_probe( array $caps, int $bystander ): Closure {
+		$seen  = array();
+		$tools = array(
+			'acme/remember' => array(
+				'execute_callback'    => static function () use ( &$seen, $caps, $bystander ) {
+					foreach ( $caps as $cap ) {
+						$key          = is_array( $cap ) ? implode( ':', $cap ) : $cap;
+						$seen[ $key ] = is_array( $cap ) ? current_user_can( ...$cap ) : current_user_can( $cap );
+					}
+					$seen['bystander:manage_options'] = user_can( $bystander, 'manage_options' );
+					return array();
+				},
+				'permission_callback' => static fn() => true,
+			),
+			'acme/forget'   => self::handlers(),
+		);
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'tools' => $tools ) ) ) );
+		$this->switch_feature( 'notes', true );
+		return static function () use ( &$seen ) {
+			return $seen;
+		};
+	}
+
+	/** What the probe saw on one tools/call with $token. */
+	private function probe( string $token, Closure $seen ): array {
+		$reply = $this->call( $token, 'acme-remember' );
+		$this->assertFalse( $reply['body']['result']['isError'], (string) wp_json_encode( $reply['body'] ) );
+		return $seen();
+	}
+
+	private function grant_id( string $token ): int {
+		return Tokens::validate_access( $token, false )->grant_id;
+	}
+
+	/**
+	 * A token whose ceiling is $role even when that is above its person: no grant can be made so (create_grant
+	 * refuses it), but the upgrade gives administrator to every connection that existed before ceilings.
+	 */
+	private function token_above( int $user, string $role ): string {
+		global $wpdb;
+		$token = $this->token( null, $user );
+		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'role' => $role ), array( 'id' => $this->grant_id( $token ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return $token;
+	}
+
+	private function switch_publish_on( string $token ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'publish_on' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $this->grant_id( $token ) ) );
+	}
+
+	/**
+	 * Two separately registered clients named "Claude": the real one (Author) and a lookalike (Drafts only), in both
+	 * orders. A raise to Editor and Let it publish on the visible top row change only that row's client; the other keeps
+	 * its role and closed gate, and a real tool call through its token cannot publish. A raise never reaches an older
+	 * grant of the same client either.
+	 */
+	public function test_controls_on_the_top_row_change_only_its_own_client_in_either_order(): void {
+		global $wpdb;
+		$col    = static fn( string $field, int $id ) => $wpdb->get_var( $wpdb->prepare( "SELECT {$field} FROM %i WHERE id = %d", $wpdb->prefix . 'aiwm_grants', $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$all    = Features::approvals( Features::listed() );
+		$client = static fn( string $name ) => Clients::register(
+			array(
+				'client_name'   => $name,
+				'redirect_uris' => array( 'https://claude.ai/api/mcp/auth_callback' ),
+			)
+		)['client_id'];
+		$closed = static function ( int $user, string $role ) use ( $client, $all, $wpdb ): int {
+			$g = Tokens::create_grant( $client( 'Claude' ), $user, $all, $role );
+			$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'publish_on' => null ), array( 'id' => $g ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			return $g;
+		};
+		foreach ( array( 'A: real first' => true, 'B: lookalike first' => false ) as $order => $real_first ) {
+			$user = self::factory()->user->create( array( 'role' => 'editor' ) );
+			if ( $real_first ) {
+				$real = $closed( $user, 'author' );
+				$fake = $closed( $user, 'drafts' );
+			} else {
+				$fake = $closed( $user, 'drafts' );
+				$real = $closed( $user, 'author' );
+			}
+			$rows = Connections::rows( $user );
+			$this->assertCount( 1, $rows, "{$order}: one name row" );
+			$top   = $rows[0]['grant_id'];
+			$other = $top === $real ? $fake : $real;
+			$this->assertSame( $real_first ? $fake : $real, $top, "{$order}: the newest client is the top row" );
+			$this->assertSame( $real_first ? 'drafts' : 'author', $rows[0]['role'], "{$order}: the top row shows its own role, not a maximum" );
+			$before = array( $col( 'role', $other ), $col( 'publish_on', $other ) );
+
+			wp_set_current_user( $user );
+			$this->assertTrue( Connections::set_role( $top, $user, 'editor' ), $order );
+			$this->assertTrue( Connections::open_publishing( $top, $user ), $order );
+			$this->assertSame( 'editor', $col( 'role', $top ), $order );
+			$this->assertNotNull( $col( 'publish_on', $top ), $order );
+			$this->assertSame( $before, array( $col( 'role', $other ), $col( 'publish_on', $other ) ), "{$order}: the other client is unchanged" );
+			$this->assertNull( $col( 'publish_on', $other ), $order );
+
+			$id     = self::factory()->post->create(
+				array(
+					'post_author' => $user,
+					'post_status' => 'draft',
+				)
+			);
+			$theirs = Tokens::issue_pair( $other, null )['access_token'];
+			$this->assertNotContains( 'ai-with-me-publish-post', $this->tool_names( $theirs ), $order );
+			$this->assertSame( -32602, $this->call( $theirs, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['error']['code'], $order );
+			$this->assertSame( 'draft', get_post_status( $id ), "{$order}: the other client cannot publish" );
+			$mine = Tokens::issue_pair( $top, null )['access_token'];
+			$this->assertFalse( $this->call( $mine, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['result']['isError'], $order );
+			$this->assertSame( 'publish', get_post_status( $id ), "{$order}: the top row's client publishes" );
+		}
+
+		// The same client_id: a raise changes only the posted grant, never its older one, which has its own row.
+		$same  = $client( 'Muse' );
+		$older = Tokens::create_grant( $same, $this->editor, $all, 'drafts' );
+		$later = Tokens::create_grant( $same, $this->editor, $all, 'drafts' );
+		wp_set_current_user( $this->editor );
+		$this->assertTrue( Connections::set_role( $later, $this->editor, 'editor' ) );
+		$this->assertSame( 'editor', $col( 'role', $later ) );
+		$this->assertNotNull( $col( 'publish_on', $later ) );
+		$this->assertSame( 'drafts', $col( 'role', $older ), 'the older grant of the same client is its own row' );
+		$this->assertNull( $col( 'publish_on', $older ) );
+	}
+
+	public function test_a_drafts_ceiling_for_an_administrator_writes_drafts_and_never_publishes(): void {
+		$admin  = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$caps   = array( 'edit_posts', 'publish_posts', 'manage_options', 'edit_others_posts', 'upload_files' );
+		$seen   = $this->cap_probe( $caps, self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$drafts = $this->token( null, $admin, 'drafts' );
+		$this->switch_publish_on( $drafts ); // The switch on, as a forced worst case: the ceiling still holds.
+
+		$created = $this->call(
+			$drafts,
+			'ai-with-me-create-post',
+			array(
+				'title'    => 'Draft',
+				'markdown' => 'Body',
+			)
+		)['body']['result'];
+		$this->assertFalse( $created['isError'] );
+		$id = $created['structuredContent']['id'];
+		$this->assertSame( 'draft', get_post_status( $id ) );
+
+		$this->assertNotContains( 'ai-with-me-publish-post', $this->tool_names( $drafts ), 'drafts is not served publishing' );
+		$this->assertSame( -32602, $this->call( $drafts, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['error']['code'] );
+		$this->assertSame( 'draft', get_post_status( $id ) );
+		$this->assertSame(
+			array(
+				'edit_posts'               => true,
+				'publish_posts'            => false,
+				'manage_options'           => false,
+				'edit_others_posts'        => false,
+				'upload_files'             => true, // Core's Images feature works on drafts.
+				'bystander:manage_options' => true,
+			),
+			$this->probe( $drafts, $seen ),
+			'another administrator, checked by the same tool, is not narrowed'
+		);
+
+		// The other direction: an author ceiling with the switch on publishes the same draft.
+		$author = $this->token( null, $admin, 'author' );
+		$this->switch_publish_on( $author );
+		$this->assertContains( 'ai-with-me-publish-post', $this->tool_names( $author ) );
+		$this->assertFalse( $this->call( $author, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['result']['isError'] );
+		$this->assertSame( 'publish', get_post_status( $id ) );
+	}
+
+	public function test_no_ceiling_gives_upload_files_to_a_person_without_it(): void {
+		$contributor = self::factory()->user->create( array( 'role' => 'contributor' ) );
+		$seen        = $this->cap_probe( array( 'edit_posts', 'upload_files' ), $this->editor );
+		foreach ( array_keys( Ceiling::ROLES ) as $role ) {
+			$got = $this->probe( $this->token_above( $contributor, $role ), $seen );
+			$this->assertTrue( $got['edit_posts'], $role );
+			$this->assertFalse( $got['upload_files'], $role );
+		}
+	}
+
+	public function test_an_author_ceiling_publishes_its_own_post_but_cannot_edit_anothers(): void {
+		$admin   = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$theirs  = self::factory()->post->create( array( 'post_status' => 'draft', 'post_author' => $this->editor, 'post_title' => 'Theirs' ) );
+		$mine    = self::factory()->post->create( array( 'post_status' => 'draft', 'post_author' => $admin, 'post_title' => 'Mine' ) );
+		$author  = $this->token( null, $admin, 'author' );
+		$this->switch_publish_on( $author );
+		$changed = fn( string $token, int $id ) => $this->call( $token, 'ai-with-me-update-post', array( 'post_id' => $id, 'title' => 'Changed' ) )['body']['result']['isError'];
+
+		$this->assertFalse( $this->call( $author, 'ai-with-me-publish-post', array( 'post_id' => $mine ) )['body']['result']['isError'] );
+		$this->assertSame( 'publish', get_post_status( $mine ) );
+		$this->assertTrue( $changed( $author, $theirs ) );
+		$this->assertSame( 'Theirs', get_post( $theirs )->post_title );
+		$this->assertTrue( $this->call( $author, 'ai-with-me-publish-post', array( 'post_id' => $theirs ) )['body']['result']['isError'] );
+		$this->assertSame( 'draft', get_post_status( $theirs ) );
+
+		// The other direction: an editor ceiling edits the same post.
+		$this->assertFalse( $changed( $this->token( null, $admin, 'editor' ), $theirs ) );
+		$this->assertSame( 'Changed', get_post( $theirs )->post_title );
+	}
+
+	public function test_an_editor_ceiling_edits_others_posts_but_cannot_manage_the_site(): void {
+		$admin  = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$post   = self::factory()->post->create( array( 'post_author' => $this->editor ) );
+		$caps   = array( 'edit_others_posts', array( 'edit_post', $post ), 'manage_options', 'install_plugins', 'activate_plugins', 'edit_users' );
+		$seen   = $this->cap_probe( $caps, $admin );
+		$editor = $this->probe( $this->token( null, $admin, 'editor' ), $seen );
+		$this->assertTrue( $editor['edit_others_posts'] );
+		$this->assertTrue( $editor[ 'edit_post:' . $post ] );
+		foreach ( array( 'manage_options', 'install_plugins', 'activate_plugins', 'edit_users' ) as $cap ) {
+			$this->assertFalse( $editor[ $cap ], $cap );
+		}
+
+		// The other direction: an administrator ceiling narrows nothing for an administrator.
+		$full = $this->probe( $this->token( null, $admin, 'administrator' ), $seen );
+		foreach ( array( 'manage_options', 'install_plugins', 'activate_plugins', 'edit_users' ) as $cap ) {
+			$this->assertTrue( $full[ $cap ], $cap );
+		}
+	}
+
+	public function test_an_administrator_ceiling_adds_nothing_above_the_person(): void {
+		$seen = $this->cap_probe( array( 'manage_options', 'install_plugins', 'edit_others_posts' ), $this->editor );
+		$got  = $this->probe( $this->token_above( $this->editor, 'administrator' ), $seen );
+		$this->assertFalse( $got['manage_options'] );
+		$this->assertFalse( $got['install_plugins'] );
+		$this->assertTrue( $got['edit_others_posts'], 'what the editor has is kept' );
+		// And a lower ceiling still lowers it.
+		$this->assertFalse( $this->probe( $this->token( null, $this->editor, 'author' ), $seen )['edit_others_posts'] );
+	}
+
+	public function test_the_ceiling_ends_with_the_request_and_never_reaches_a_cookie_request(): void {
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$seen  = $this->cap_probe( array( 'manage_options' ), $admin );
+		$this->assertFalse( $this->probe( $this->token( null, $admin, 'drafts' ), $seen )['manage_options'] );
+
+		// The same PHP process, next: the administrator's own wp-admin request, signed in by cookie. Nobody is left
+		// signed in, so switching to the administrator really switches (and would re-read any lingering ceiling).
+		$this->assertSame( 0, get_current_user_id() );
+		$this->assertFalse( has_filter( 'user_has_cap', array( Ceiling::class, 'narrow' ) ) );
+		$this->assertFalse( has_filter( 'map_meta_cap', array( Ceiling::class, 'refuse' ) ) );
+		$this->assertNull( Connection::current() );
+		wp_set_current_user( $admin );
+		$this->assertTrue( current_user_can( 'manage_options' ) );
+		$this->assertTrue( current_user_can( 'publish_posts' ) );
+	}
+
+	public function test_a_refused_token_leaves_no_ceiling_behind(): void {
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$token = $this->token( null, $admin, 'drafts' );
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token;
+		BearerAuth::peek_grant_abilities();
+		$request = new WP_REST_Request( 'POST', self::ROUTE );
+		$request->set_header( 'Authorization', 'Bearer ' . $token );
+		$this->assertTrue( BearerAuth::transport_permission( $request ) );
+		$this->assertFalse( current_user_can( 'manage_options' ), 'held while signed in' );
+
+		$request->set_header( 'Authorization', 'Bearer not-a-token' );
+		$this->assertWPError( BearerAuth::transport_permission( $request ) );
+		$this->assertFalse( has_filter( 'user_has_cap', array( Ceiling::class, 'narrow' ) ) );
+		wp_set_current_user( $admin );
+		$this->assertTrue( current_user_can( 'manage_options' ) );
+	}
+
+	public function test_a_grant_with_an_unknown_ceiling_signs_nobody_in(): void {
+		global $wpdb;
+		$token = $this->token();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'role' => '' ), array( 'id' => $this->grant_id( $token ) ) );
+		$this->assertNull( Tokens::validate_access( $token, false ) );
+		$this->assertSame( 401, $this->rpc( $token, 'tools/list' )['status'] );
+	}
+
+	/** Registers acme/remember to save $content as a draft by $author with wp_insert_post, as an add-on might. */
+	private function inserting_probe( string $content, int $author ): Closure {
+		$ids   = array();
+		$tools = array(
+			'acme/remember' => array(
+				'execute_callback'    => static function () use ( &$ids, $content, $author ) {
+					$ids[] = wp_insert_post(
+						array(
+							'post_title'   => 'Raw',
+							'post_content' => $content,
+							'post_status'  => 'draft',
+							'post_author'  => $author,
+						)
+					);
+					return array();
+				},
+				'permission_callback' => static fn() => true,
+			),
+			'acme/forget'   => self::handlers(),
+		);
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'tools' => $tools ) ) ) );
+		$this->switch_feature( 'notes', true );
+		return static function () use ( &$ids ) {
+			return end( $ids );
+		};
+	}
+
+	public function test_a_ceiling_without_unfiltered_html_filters_what_a_tool_saves(): void {
+		$admin  = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$raw    = '<script>alert(1)</script>hi';
+		$last   = $this->inserting_probe( $raw, $admin );
+		$stored = function ( string $role ) use ( $admin, $last ): string {
+			$this->assertFalse( $this->call( $this->token( null, $admin, $role ), 'acme-remember' )['body']['result']['isError'] );
+			return get_post( $last() )->post_content;
+		};
+		foreach ( array( 'drafts', 'author' ) as $role ) {
+			$this->assertStringNotContainsString( '<script>', $stored( $role ), $role );
+		}
+		// The other direction: ceilings whose role has unfiltered_html (single site: editor, administrator) keep it.
+		foreach ( array( 'editor', 'administrator' ) as $role ) {
+			$this->assertSame( $raw, $stored( $role ), $role );
+		}
+	}
+
+	public function test_kses_is_decided_again_when_the_person_was_already_signed_in(): void {
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$token = $this->token( null, $admin, 'drafts' );
+		wp_set_current_user( $admin );
+		kses_remove_filters(); // What kses_init() left for this administrator: wp_set_current_user() will fire nothing.
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token;
+		BearerAuth::peek_grant_abilities();
+		$request = new WP_REST_Request( 'POST', self::ROUTE );
+		$request->set_header( 'Authorization', 'Bearer ' . $token );
+		$this->assertTrue( BearerAuth::transport_permission( $request ) );
+		$id = wp_insert_post(
+			array(
+				'post_title'   => 'Raw',
+				'post_content' => '<script>alert(1)</script>hi',
+				'post_status'  => 'draft',
+			)
+		);
+		$this->assertStringNotContainsString( '<script>', get_post( $id )->post_content );
+		BearerAuth::end( null, null, $request );
+		kses_remove_filters();
+	}
+
+	public function test_nothing_after_the_dispatch_runs_as_the_person(): void {
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$seen  = $this->cap_probe( array( 'manage_options' ), $admin );
+		$after = array();
+		$spy   = static function ( $served ) use ( &$after ) {
+			$after[] = array( get_current_user_id(), current_user_can( 'manage_options' ) );
+			return $served;
+		};
+		add_filter( 'rest_pre_serve_request', $spy );
+		$this->probe( $this->token( null, $admin, 'drafts' ), $seen );
+		remove_filter( 'rest_pre_serve_request', $spy );
+		$this->assertNotEmpty( $after );
+		$this->assertSame( array( 0, false ), end( $after ) );
+
+		// The control: inside the dispatch the person was signed in, under the ceiling.
+		$this->assertFalse( $seen()['manage_options'] );
+	}
+
+	public function test_a_migrated_connection_with_publishing_off_cannot_publish_until_its_person_lets_it(): void {
+		global $wpdb;
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$id    = self::factory()->post->create( array( 'post_status' => 'draft', 'post_author' => $admin ) );
+		$token = $this->token( null, $admin, 'administrator' );
+		$grant = $this->grant_id( $token );
+		// What the upgrade leaves for a connection whose switch was off: administrator, the gate still closed.
+		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}aiwm_grants SET publish_on = NULL WHERE id = %d", $grant ) ); // phpcs:ignore WordPress.DB
+		$this->assertNotContains( 'ai-with-me-publish-post', $this->tool_names( $token ) );
+		$this->assertSame( -32602, $this->call( $token, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['error']['code'] );
+		$this->assertSame( 'draft', get_post_status( $id ) );
+
+		// Re-saving a publishing role does not open it; "Let it publish", the person's recorded act, does.
+		$this->assertTrue( \AIWithMe\Admin\Connections::set_role( $grant, $admin, 'editor' ) );
+		$this->assertNotContains( 'ai-with-me-publish-post', $this->tool_names( $token ) );
+		$this->assertTrue( \AIWithMe\Admin\Connections::open_publishing( $grant, $admin ) );
+		$this->assertContains( 'ai-with-me-publish-post', $this->tool_names( $token ) );
+		$this->assertFalse( $this->call( $token, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['result']['isError'] );
+		$this->assertSame( 'publish', get_post_status( $id ) );
+	}
+
+	public function test_drafts_never_publishes_even_where_contributors_were_given_publish_caps(): void {
+		global $wpdb;
+		$contributor = get_role( 'contributor' );
+		$contributor->add_cap( 'publish_posts' );
+		$contributor->add_cap( 'publish_pages' );
+		try {
+			$admin  = self::factory()->user->create( array( 'role' => 'administrator' ) );
+			$id     = self::factory()->post->create( array( 'post_status' => 'draft', 'post_author' => $admin ) );
+			$seen   = $this->cap_probe( array( 'edit_posts', 'publish_posts', 'publish_pages' ), $admin );
+			$drafts = $this->token( null, $admin, 'drafts' );
+			$this->switch_publish_on( $drafts ); // The gate forced open as the worst case: the ceiling still decides.
+			$got = $this->probe( $drafts, $seen );
+			$this->assertTrue( $got['edit_posts'] );
+			$this->assertFalse( $got['publish_posts'] );
+			$this->assertFalse( $got['publish_pages'] );
+			$this->assertNotContains( 'ai-with-me-publish-post', $this->tool_names( $drafts ) );
+			$this->assertSame( -32602, $this->call( $drafts, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['error']['code'] );
+			$this->assertSame( 'draft', get_post_status( $id ) );
+
+			// The control: the same site, an author ceiling, publishes.
+			$author = $this->token( null, $admin, 'author' );
+			$this->assertFalse( $this->call( $author, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['result']['isError'] );
+			$this->assertSame( 'publish', get_post_status( $id ) );
+		} finally {
+			$contributor->remove_cap( 'publish_posts' );
+			$contributor->remove_cap( 'publish_pages' );
+		}
+	}
+
+	public function test_a_tool_call_holds_exactly_the_levels_picked_on_allow(): void {
+		$seen = array();
+		$this->memory_feature(
+			static function () use ( &$seen ) {
+				$seen[] = Connection::memory_levels();
+				return array();
+			}
+		);
+		$approvals = Features::approvals( Features::listed() );
+		$verifier  = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+		$challenge = rtrim( strtr( base64_encode( hash( 'sha256', $verifier, true ) ), '+/', '-_' ), '=' );
+		foreach ( array( array( 'public' ), array( 'private' ), array( 'public', 'private' ) ) as $picked ) {
+			// What decide() issues and TokenEndpoint turns into a grant, with the person's ticks.
+			$code  = AuthCodes::issue( $this->client_id, self::CALLBACK, $challenge, 'site', Metadata::resource_url(), $this->editor, $approvals, 'editor', $picked );
+			$c     = AuthCodes::redeem( $code, $this->client_id, self::CALLBACK, $verifier, null );
+			$grant = Tokens::create_grant( $this->client_id, $this->editor, $c['abilities'], $c['role'], $c['memory_levels'] );
+			$token = Tokens::issue_pair( $grant, null )['access_token'];
+			$this->assertFalse( $this->call( $token, 'acme-recall' )['body']['result']['isError'] );
+			$this->assertSame( $picked, end( $seen ), wp_json_encode( $picked ) );
+		}
 	}
 
 	public function test_mcp_route_sends_no_cache(): void {

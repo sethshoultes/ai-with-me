@@ -90,7 +90,7 @@ class TokensTest extends WP_UnitTestCase {
 	}
 
 	private function code( ?string $client_id = null, ?array $approvals = null ): string {
-		return AuthCodes::issue( $client_id ?? $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, $approvals ?? Features::approvals( Features::listed() ) );
+		return AuthCodes::issue( $client_id ?? $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, $approvals ?? Features::approvals( Features::listed() ), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 	}
 
 	private function exchange( ?string $client_id = null, array $more = array() ): array {
@@ -306,7 +306,7 @@ class TokensTest extends WP_UnitTestCase {
 		$code  = $this->code();
 		$first = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
 		$this->assertIsArray( $first );
-		$grant = Tokens::create_grant( $this->client_id, $first['user_id'], $first['abilities'] );
+		$grant = Tokens::create_grant( $this->client_id, $first['user_id'], $first['abilities'], $first['role'] );
 
 		$named = null;
 		$race  = function ( $query ) use ( &$named, &$race, $code, $grant ) {
@@ -327,7 +327,7 @@ class TokensTest extends WP_UnitTestCase {
 		// The control: with no race, the replay revokes the grant already named.
 		$code2  = $this->code();
 		$again  = AuthCodes::redeem( $code2, $this->client_id, self::REDIRECT, self::VERIFIER, null );
-		$grant2 = Tokens::create_grant( $this->client_id, $again['user_id'], $again['abilities'] );
+		$grant2 = Tokens::create_grant( $this->client_id, $again['user_id'], $again['abilities'], $again['role'] );
 		$this->assertTrue( AuthCodes::spent( $code2, $grant2 ) );
 		$this->assertWPError( AuthCodes::redeem( $code2, $this->client_id, self::REDIRECT, self::VERIFIER, null ) );
 		$this->assertNotNull( $this->revoked_at( $grant2 ) );
@@ -372,8 +372,8 @@ class TokensTest extends WP_UnitTestCase {
 	}
 
 	public function test_create_grant_refuses_a_user_id_below_one(): void {
-		$this->assertSame( 0, Tokens::create_grant( $this->client_id, 0, array() ) );
-		$this->assertGreaterThan( 0, Tokens::create_grant( $this->client_id, $this->editor, array() ) );
+		$this->assertSame( 0, Tokens::create_grant( $this->client_id, 0, array(), \AIWithMe\OAuth\Ceiling::highest( 0 ) ) );
+		$this->assertGreaterThan( 0, Tokens::create_grant( $this->client_id, $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) ) );
 	}
 
 	public function test_public_client_needs_no_secret(): void {
@@ -585,7 +585,7 @@ class TokensTest extends WP_UnitTestCase {
 
 	public function test_issue_pair_writes_both_rows_in_one_insert(): void {
 		global $wpdb;
-		$grant   = Tokens::create_grant( $this->client_id, $this->editor, array() );
+		$grant   = Tokens::create_grant( $this->client_id, $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 		$inserts = array();
 		$table   = $wpdb->prefix . 'aiwm_tokens';
 		add_filter(
@@ -733,7 +733,7 @@ class TokensTest extends WP_UnitTestCase {
 		foreach ( array( 'tokens', 'grants' ) as $table ) {
 			$code  = $this->code();
 			$c     = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
-			$grant = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'] );
+			$grant = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'], $c['role'] );
 			$pair  = Tokens::issue_pair( $grant, null );
 			$this->assertNotNull( OneTime::take( 'code_spent', $code ), 'a replay took the tombstone' );
 			$break = $this->fail_revoke( $table );
@@ -748,7 +748,7 @@ class TokensTest extends WP_UnitTestCase {
 		// The control: with no fault, a taken tombstone is still plain invalid_grant.
 		$code  = $this->code();
 		$c     = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
-		$grant = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'] );
+		$grant = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'], $c['role'] );
 		OneTime::take( 'code_spent', $code );
 		$this->assertSame( 'invalid_grant', AuthCodes::spent( $code, $grant )->get_error_code() );
 		$this->assertNotNull( $this->revoked_at( $grant ) );
@@ -997,7 +997,7 @@ class TokensTest extends WP_UnitTestCase {
 					'user_email' => "gone-$table@example.org",
 				)
 			);
-			$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array() ), null );
+			$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array(), \AIWithMe\OAuth\Ceiling::highest( $user ) ), null );
 			$break = $this->break_query( static fn( $q ) => str_starts_with( $q, $start ) );
 			$again = null;
 			$lines = self::logged(
@@ -1016,7 +1016,7 @@ class TokensTest extends WP_UnitTestCase {
 
 		// Tokens before grants: when the grants UPDATE runs, the user has no live token.
 		$user  = self::factory()->user->create( array( 'role' => 'editor' ) );
-		$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array() ), null );
+		$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array(), \AIWithMe\OAuth\Ceiling::highest( $user ) ), null );
 		$live  = null;
 		$watch = function ( $q ) use ( &$live, $wpdb, $user, $starts ) {
 			if ( null === $live && str_starts_with( $q, $starts['grants'] ) ) {
@@ -1119,7 +1119,7 @@ class TokensTest extends WP_UnitTestCase {
 		$rename = static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->options}` SET option_value" );
 		$code   = $this->code();
 		$c      = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
-		$grant  = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'] );
+		$grant  = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'], $c['role'] );
 		$break  = $this->break_query( $rename );
 		$this->assertWPError( OneTime::replace( 'code_spent', $code, array( 'grant_id' => $grant ) ) );
 		$spent = AuthCodes::spent( $code, $grant );
@@ -1225,7 +1225,7 @@ class TokensTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_code_issued_for_another_resource_is_invalid_grant(): void {
-		$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', 'https://other.example.org/mcp', $this->editor, array() );
+		$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', 'https://other.example.org/mcp', $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 		$this->assertSame( 'invalid_grant', $this->token( $this->exchange_params_with_code( $code ) )['error'] );
 	}
 
@@ -1236,11 +1236,11 @@ class TokensTest extends WP_UnitTestCase {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$stored = $wpdb->get_var( $wpdb->prepare( "SELECT abilities FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $this->grant_of( $p ) ) );
 		$this->assertSame( $approved, json_decode( $stored, true ) );
-		// Publishing is served only once its person switches it on for this connection.
+		// The code's May do (administrator) may publish, so the publish gate opened with the grant; closed, it is not served.
 		$all = array_column( $approved, 'name' );
-		$this->assertEqualSets( array_diff( $all, Features::publish_tools() ), Tokens::validate_access( $p['access_token'] )->abilities );
-		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'publish_on' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $this->grant_of( $p ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$this->assertEqualSets( $all, Tokens::validate_access( $p['access_token'] )->abilities );
+		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}aiwm_grants SET publish_on = NULL WHERE id = %d", $this->grant_of( $p ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertEqualSets( array_diff( $all, Features::publish_tools() ), Tokens::validate_access( $p['access_token'] )->abilities );
 	}
 
 	public function test_a_provider_change_or_a_destructive_flip_serves_nothing_from_the_stored_grant(): void {
@@ -1254,11 +1254,11 @@ class TokensTest extends WP_UnitTestCase {
 			'provider'    => $moved,
 			'destructive' => $flip,
 		) as $why => $entries ) {
-			$pair = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, $entries ), null );
+			$pair = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, $entries, \AIWithMe\OAuth\Ceiling::highest( $this->editor ) ), null );
 			$this->assertSame( array(), Tokens::validate_access( $pair['access_token'] )->abilities, $why );
 		}
 		// The control: the entry as approved now is served.
-		$pair = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array( $update ) ), null );
+		$pair = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array( $update ), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) ), null );
 		$this->assertSame( array( 'ai-with-me/update-post' ), Tokens::validate_access( $pair['access_token'] )->abilities );
 	}
 
@@ -1397,7 +1397,7 @@ class TokensTest extends WP_UnitTestCase {
 		require_once ABSPATH . 'wp-admin/includes/user.php';
 		$p1    = $this->exchange();
 		$other = self::factory()->user->create( array( 'role' => 'editor' ) );
-		$keep  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $other, array() ), null );
+		$keep  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $other, array(), \AIWithMe\OAuth\Ceiling::highest( $other ) ), null );
 
 		wp_delete_user( $this->editor );
 		$this->assertNull( Tokens::validate_access( $p1['access_token'] ) );
@@ -1477,7 +1477,7 @@ class TokensTest extends WP_UnitTestCase {
 	public function test_a_password_change_revokes_that_users_connections(): void {
 		$other  = self::factory()->user->create( array( 'role' => 'editor' ) );
 		$live   = function ( int $user ): string {
-			$grant = Tokens::create_grant( $this->client_id, $user, array() );
+			$grant = Tokens::create_grant( $this->client_id, $user, array(), \AIWithMe\OAuth\Ceiling::highest( $user ) );
 			$this->assertGreaterThan( 0, $grant );
 			return Tokens::issue_pair( $grant, null )['access_token'];
 		};
@@ -1529,7 +1529,7 @@ class TokensTest extends WP_UnitTestCase {
 	/** Setting the password it already has is still a deliberate act: a reset or a direct set to the same one revokes. */
 	public function test_a_reset_or_set_to_the_same_password_revokes(): void {
 		$live = function (): string {
-			$grant = Tokens::create_grant( $this->client_id, $this->editor, array() );
+			$grant = Tokens::create_grant( $this->client_id, $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 			return Tokens::issue_pair( $grant, null )['access_token'];
 		};
 		wp_set_password( 'the same password', $this->editor );
@@ -1550,7 +1550,7 @@ class TokensTest extends WP_UnitTestCase {
 		$wpdb->update( $wpdb->users, array( 'user_pass' => ( new PasswordHash( 8, true ) )->HashPassword( 'the same password' ) ), array( 'ID' => $this->editor ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		clean_user_cache( $this->editor );
 		$old   = get_userdata( $this->editor )->user_pass;
-		$grant = Tokens::create_grant( $this->client_id, $this->editor, array() );
+		$grant = Tokens::create_grant( $this->client_id, $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 		$token = Tokens::issue_pair( $grant, null )['access_token'];
 
 		$user = wp_authenticate( get_userdata( $this->editor )->user_login, 'the same password' );
@@ -1629,7 +1629,7 @@ class TokensTest extends WP_UnitTestCase {
 		);
 		foreach ( $cases as $what => list( $start, $line ) ) {
 			$user  = self::factory()->user->create( array( 'role' => 'editor' ) );
-			$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array() ), null );
+			$pair  = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $user, array(), \AIWithMe\OAuth\Ceiling::highest( $user ) ), null );
 			$break = $this->break_query( static fn( $q ) => str_starts_with( $q, $start ) );
 			$lines = self::logged( static fn() => reset_password( get_userdata( $user ), 'a new password' ) );
 			$this->unbreak( $break );
@@ -1673,7 +1673,7 @@ class TokensTest extends WP_UnitTestCase {
 		global $wpdb;
 		$other   = self::factory()->user->create( array( 'role' => 'editor' ) );
 		$before  = $this->code();
-		$theirs  = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $other, array() );
+		$theirs  = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $other, array(), \AIWithMe\OAuth\Ceiling::highest( $other ) );
 		$grants  = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ); // phpcs:ignore WordPress.DB
 		$granted = $grants();
 
@@ -1718,7 +1718,7 @@ class TokensTest extends WP_UnitTestCase {
 	/** A wp_update_user() whose insert fails changes no password, so it revokes nothing. */
 	public function test_a_failed_profile_password_change_revokes_nothing(): void {
 		$old     = get_userdata( $this->editor )->user_pass;
-		$token   = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array() ), null )['access_token'];
+		$token   = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) ), null )['access_token'];
 		$fail    = static fn() => array();
 		add_filter( 'wp_pre_insert_user_data', $fail );
 		$updated = wp_update_user(
@@ -1737,7 +1737,7 @@ class TokensTest extends WP_UnitTestCase {
 	/** A direct wp_set_password() whose stored-hash read fails still revokes: an unreadable hash is not "no change". */
 	public function test_a_set_password_whose_hash_read_fails_still_revokes(): void {
 		global $wpdb;
-		$token = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array() ), null )['access_token'];
+		$token = Tokens::issue_pair( Tokens::create_grant( $this->client_id, $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) ), null )['access_token'];
 		$break = $this->break_query( static fn( $q ) => str_starts_with( $q, "SELECT user_pass FROM `{$wpdb->users}`" ) );
 		wp_set_password( 'a brand new password', $this->editor );
 		$this->unbreak( $break );
@@ -1809,5 +1809,94 @@ class TokensTest extends WP_UnitTestCase {
 
 		Plugin::deactivate();
 		$this->assertFalse( wp_next_scheduled( 'aiwm_daily' ) );
+	}
+
+	public function test_the_exchange_stores_the_codes_ceiling_on_the_grant(): void {
+		global $wpdb;
+		foreach ( array( 'drafts', 'author', 'editor' ) as $role ) {
+			$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array(), $role );
+			$pair = $this->token( $this->exchange_params_with_code( $code ) );
+			$this->assertSame( 200, $pair['_status'] );
+			$this->assertSame( $role, Tokens::validate_access( $pair['access_token'], false )->role );
+			// The internal publish gate opens with the grant exactly when the picked role may publish.
+			$gate = $wpdb->get_var( $wpdb->prepare( "SELECT publish_on FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $this->grant_of( $pair ) ) ); // phpcs:ignore WordPress.DB
+			'drafts' === $role ? $this->assertNull( $gate, $role ) : $this->assertNotNull( $gate, $role );
+		}
+	}
+
+	public function test_the_exchange_stores_the_codes_memory_levels_on_the_grant(): void {
+		// #113: the levels the person ticked travel on the code, through TokenEndpoint::handle, into the grant.
+		global $wpdb;
+		$memory = array(
+			array(
+				'provider'    => 'ai-with-me-memory/ai-with-me-memory.php',
+				'feature'     => 'memory',
+				'name'        => 'ai-with-me-memory/recall',
+				'destructive' => false,
+			),
+		);
+		$code   = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, $memory, 'editor', array( 'private' ) );
+		$pair   = $this->token( $this->exchange_params_with_code( $code ) );
+		$this->assertSame( 200, $pair['_status'] );
+		$this->assertSame( '["private"]', $wpdb->get_var( $wpdb->prepare( "SELECT memory_levels FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $this->grant_of( $pair ) ) ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( array( 'private' ), Tokens::validate_access( $pair['access_token'], false )->memory_levels );
+	}
+
+	public function test_a_code_or_grant_without_a_known_ceiling_makes_no_grant(): void {
+		global $wpdb;
+		$before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ); // phpcs:ignore WordPress.DB
+		$code   = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array(), 'superuser' );
+		$this->assertSame( 'invalid_grant', $this->token( $this->exchange_params_with_code( $code ) )['error'] );
+		$this->assertSame( $before, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ) ); // phpcs:ignore WordPress.DB
+		foreach ( array( '', 'Author', 'contributor' ) as $role ) {
+			$this->assertSame( 0, Tokens::create_grant( $this->client_id, $this->editor, array(), $role ), $role );
+		}
+		$this->assertGreaterThan( 0, Tokens::create_grant( $this->client_id, $this->editor, array(), 'drafts' ) );
+	}
+
+	public function test_a_code_issued_before_ceilings_existed_fails_closed(): void {
+		global $wpdb;
+		$count = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ); // phpcs:ignore WordPress.DB
+		$code  = bin2hex( random_bytes( 32 ) );
+		// Stored exactly as issue() stored a code before schema 5: no role key.
+		$this->assertTrue(
+			\AIWithMe\OAuth\OneTime::put(
+				'code',
+				$code,
+				array(
+					'client_id'    => $this->client_id,
+					'redirect_uri' => self::REDIRECT,
+					'challenge'    => self::challenge(),
+					'scope'        => 'site',
+					'resource'     => Metadata::resource_url(),
+					'user_id'      => $this->editor,
+					'abilities'    => array(),
+					'issued_at'    => microtime( true ),
+				),
+				AuthCodes::TTL
+			)
+		);
+		$before = $count();
+		$reply  = $this->token( $this->exchange_params_with_code( $code ) ); // A notice would fail the test (phpunit.xml.dist).
+		$this->assertSame( 400, $reply['_status'] );
+		$this->assertSame( 'invalid_grant', $reply['error'] );
+		$this->assertSame( $before, $count() );
+
+		// The other direction: the same code shape carrying a role makes a grant.
+		$this->assertSame( 200, $this->token( $this->exchange_params_with_code( $this->code() ) )['_status'] );
+		$this->assertSame( $before + 1, $count() );
+	}
+
+	public function test_create_grant_refuses_a_ceiling_above_the_person_as_defence_in_depth(): void {
+		global $wpdb;
+		$count = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ); // phpcs:ignore WordPress.DB
+		$before = $count();
+		$this->assertSame( 0, Tokens::create_grant( $this->client_id, $this->editor, array(), 'administrator' ) );
+		$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array(), 'administrator' );
+		$this->assertSame( 'server_error', $this->token( $this->exchange_params_with_code( $code ) )['error'], 'a code for a role above the person makes no grant' );
+		$this->assertSame( $before, $count() );
+		// The other direction: the person's own role, or one below it, makes a grant.
+		$this->assertGreaterThan( 0, Tokens::create_grant( $this->client_id, $this->editor, array(), 'editor' ) );
+		$this->assertGreaterThan( 0, Tokens::create_grant( $this->client_id, $this->editor, array(), 'drafts' ) );
 	}
 }

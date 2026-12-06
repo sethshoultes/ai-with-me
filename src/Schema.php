@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Schema {
 
-	public const VERSION = 4;
+	public const VERSION = 6;
 
 	/** Back-off after an upgrade that could not finish, so a broken schema is not rebuilt on every request. */
 	private const RETRY_AFTER = 5 * MINUTE_IN_SECONDS;
@@ -50,6 +50,8 @@ final class Schema {
   last_used datetime NULL,
   revoked_at datetime NULL,
   publish_on datetime NULL,
+  role varchar(20) NOT NULL,
+  memory_levels longtext NOT NULL,
   PRIMARY KEY  (id),
   KEY user_id (user_id)
 ) {$collate};",
@@ -150,9 +152,25 @@ final class Schema {
 				return;
 			}
 		}
-		// dbDelta reports no failed ALTER, and every token check reads publish_on, so version 4 is recorded only with it.
+		$grants = $wpdb->prefix . Plugin::PREFIX . 'grants';
+		// dbDelta reports no failed ALTER, and every token check reads publish_on, role and memory_levels, so the version
+		// is recorded only with all three.
+		foreach ( array( 'publish_on', 'role', 'memory_levels' ) as $column ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( null === $wpdb->get_var( $wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', $grants, $column ) ) ) {
+				return;
+			}
+		}
+		// Connections made before ceilings get administrator, which narrows nothing, so they keep working as they did.
+		// A grant with an empty role is refused (Tokens::validate_access()), so this runs before the version is recorded.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		if ( null === $wpdb->get_var( $wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', $wpdb->prefix . Plugin::PREFIX . 'grants', 'publish_on' ) ) ) {
+		if ( (int) get_option( Plugin::PREFIX . 'schema_version' ) < 5 && false === $wpdb->query( $wpdb->prepare( "UPDATE %i SET role = 'administrator' WHERE role = ''", $grants ) ) ) {
+			return;
+		}
+		// Connections made before levels (#113) keep reading what they could, Public and Private, never Team. An empty list
+		// would read as Public only (Levels::decode()), so this also runs before the version is recorded.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( (int) get_option( Plugin::PREFIX . 'schema_version' ) < 6 && false === $wpdb->query( $wpdb->prepare( "UPDATE %i SET memory_levels = %s WHERE memory_levels = ''", $grants, (string) wp_json_encode( OAuth\Levels::BACKFILL ) ) ) ) {
 			return;
 		}
 		update_option( Plugin::PREFIX . 'schema_version', self::VERSION );

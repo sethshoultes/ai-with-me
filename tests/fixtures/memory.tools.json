@@ -1,0 +1,1 @@
+{"version":1,"features":["memory"],"tools":[{"name":"acme/recall","feature":"memory","label":"Recall a note","description":"D","input_schema":{"type":"object","additionalProperties":false,"properties":{}},"output_schema":{"type":"object","additionalProperties":false,"properties":{}},"annotations":{"readonly":true,"destructive":false,"idempotent":true}}]}

@@ -177,6 +177,100 @@ class StoresTest extends WP_UnitTestCase {
 		$this->assertIsInt( Stores::purge( str_repeat( 'a', Stores::MAX_SCOPE - 12 ) . '/a.php|notes' ) );
 	}
 
+	/** The notes feature with a named `log` store, site-owned, and a named `drafts` store owned by people. */
+	private function notes_with_named_stores(): void {
+		$stores = array(
+			'log'    => array(
+				'fields' => array( 'action' => 'string' ),
+				'site'   => true,
+			),
+			'drafts' => array( 'fields' => array( 'topics' => 'list' ) ),
+		);
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'store' => array( 'topics' => 'list' ), 'stores' => $stores ) ) ), implode( ' ', $this->new_problems() ) );
+	}
+
+	public function test_named_stores_keep_their_records_apart_under_the_features_scope(): void {
+		$this->notes_with_named_stores();
+		$this->assertTrue( Stores::for( 'notes', 'drafts' )->put( self::record( 1, array( 'topics' => array( 'garden' ) ) ) ) );
+		$this->assertTrue( Stores::for( 'notes', 'log' )->put( self::record( 0, array( 'action' => 'switch-on' ) ) ) );
+		$scope = \AIWithMe\Features::switch_key( 'notes' );
+		$rows  = Aiwm_Memory_Store::$rows[ Aiwm_Memory_Store::class ];
+		$this->assertCount( 1, $rows[ $scope . '/drafts' ] );
+		$this->assertCount( 1, $rows[ $scope . '/log' ] );
+		$this->assertSame( 0, Stores::for( 'notes' )->count( array() ), "the feature's own store holds neither" );
+		$this->assertWPError( Stores::for( 'notes', 'log' )->put( self::record( 0, array( 'topics' => array( 'x' ) ) ) ), "a named store checks its own fields, not the feature's" );
+		$this->assertWPError( Stores::for( 'notes', 'nowhere' )->count( array() ), 'an undeclared name has no store' );
+		$ids = array_column( \AIWithMe\Features::all(), 'id' );
+		$this->assertSame( array( 'notes' ), array_values( array_diff( $ids, \AIWithMe\Features::RESERVED_IDS ) ), 'one feature, so one switch and one consent line' );
+	}
+
+	public function test_owner_0_is_refused_everywhere_but_a_site_owned_named_store(): void {
+		$this->notes_with_named_stores();
+		$own    = Stores::for( 'notes' );
+		$drafts = Stores::for( 'notes', 'drafts' );
+		$log    = Stores::for( 'notes', 'log' );
+		foreach ( array( 'own' => $own, 'drafts' => $drafts ) as $label => $store ) {
+			$refused = $store->put( self::record( 0 ) );
+			$this->assertWPError( $refused, "owner 0 in the {$label} store" );
+			$this->assertSame( 'owner is not a user id', $refused->get_error_message() );
+			$this->assertSame( 1, $store->import( array( self::record( 0 ) ) )['refused'], "owner 0 imported into the {$label} store" );
+			$this->assertSame( 0, $store->count( array() ) );
+		}
+		$this->assertTrue( $log->put( self::record( 0 ) ) );
+		$this->assertTrue( $log->put( self::record( 3 ) ), 'a site-owned store takes a user id too' );
+		$this->assertWPError( $log->put( self::record( -1 ) ), 'a negative owner is never the site' );
+		$this->assertSame( 0, $log->import( array( self::record( 0 ) ) )['refused'] );
+		$this->assertSame( 3, $log->count( array() ) );
+	}
+
+	public function test_a_site_owned_store_stays_in_cores_tables_whatever_store_the_site_chose(): void {
+		$this->notes_with_named_stores();
+		$this->assertTrue( Stores::choose( 'notes', 'post_type' ) );
+		Stores::for( 'notes', 'log' )->put( self::record( 0 ) );
+		Stores::for( 'notes', 'drafts' )->put( self::record( 1 ) );
+		$scope = \AIWithMe\Features::switch_key( 'notes' );
+		$this->assertCount( 1, Aiwm_Memory_Store::$rows[ Aiwm_Memory_Store::class ][ $scope . '/log' ] );
+		$this->assertCount( 1, Aiwm_Memory_Store::$rows[ Aiwm_Other_Memory_Store::class ][ $scope . '/drafts' ], 'a store owned by people follows the choice' );
+		$this->assertArrayNotHasKey( $scope . '/log', Aiwm_Memory_Store::$rows[ Aiwm_Other_Memory_Store::class ] );
+	}
+
+	public function test_a_store_is_not_chosen_while_a_named_store_owned_by_people_holds_records(): void {
+		$this->notes_with_named_stores();
+		Stores::for( 'notes', 'log' )->put( self::record( 0 ) );
+		$this->assertTrue( Stores::choose( 'notes', 'post_type' ), "the site-owned store's records never move, so they do not block a choice" );
+		Stores::for( 'notes', 'drafts' )->put( self::record( 1 ) );
+		$this->assertWPError( Stores::choose( 'notes', 'tables' ) );
+		$this->assertSame( 'post_type', Stores::active( 'notes' ) );
+	}
+
+	public function test_named_stores_that_break_the_rules_are_refused(): void {
+		$fields = array( 'fields' => array( 'action' => 'string' ) );
+		$cases  = array(
+			'contract 2'      => array( 'contract' => 2, 'store' => array( 'a' => 'string' ), 'stores' => array( 'log' => $fields ) ),
+			'no own store'    => array( 'stores' => array( 'log' => $fields ) ),
+			'a list'          => array( 'store' => array( 'a' => 'string' ), 'stores' => array( $fields ) ),
+			'too many'        => array( 'store' => array( 'a' => 'string' ), 'stores' => array_fill_keys( array( 'a', 'b', 'c', 'd', 'e' ), $fields ) ),
+			'bad name'        => array( 'store' => array( 'a' => 'string' ), 'stores' => array( 'Log/x' => $fields ) ),
+			'site not a bool' => array( 'store' => array( 'a' => 'string' ), 'stores' => array( 'log' => $fields + array( 'site' => 1 ) ) ),
+			'unknown key'     => array( 'store' => array( 'a' => 'string' ), 'stores' => array( 'log' => $fields + array( 'owner' => 0 ) ) ),
+			'owner as field'  => array( 'store' => array( 'a' => 'string' ), 'stores' => array( 'log' => array( 'fields' => array( 'owner' => 'int' ) ) ) ),
+			'no fields'       => array( 'store' => array( 'a' => 'string' ), 'stores' => array( 'log' => array( 'site' => true ) ) ),
+		);
+		foreach ( $cases as $label => $more ) {
+			$this->assertFalse( $this->add_feature( self::addon_feature( $more ) ), $label );
+			$this->restore_registry();
+		}
+	}
+
+	public function test_a_named_scope_can_be_purged_after_uninstall(): void {
+		$scope = Stores::scope( WP_PLUGIN_DIR . '/gone/gone.php', 'notes', 'log' );
+		$this->assertSame( 'gone/gone.php|notes/log', $scope );
+		( new Aiwm_Memory_Store( $scope, array(), false ) )->put( self::record( 0 ) );
+		$this->assertSame( 1, Stores::purge( $scope ) );
+		$this->assertWPError( Stores::purge( 'gone/gone.php|notes/' ) );
+		$this->assertWPError( Stores::purge( 'gone/gone.php|notes/log/more' ) );
+	}
+
 	/** Runs the registration action afresh, inside plugins_loaded, with one callback on it. */
 	private function register_with( callable $callback ): void {
 		global $wp_current_filter;
