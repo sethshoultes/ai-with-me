@@ -38,6 +38,28 @@ trait Aiwm_Feature_Fixtures {
 		);
 	}
 
+	/**
+	 * Registers and switches on a feature with the id `memory` (what Levels::holds_memory() looks for), its one tool
+	 * acme/recall running $execute.
+	 */
+	private function memory_feature( ?Closure $execute = null ): void {
+		$feature = self::addon_feature(
+			array(
+				'id'         => 'memory',
+				'label'      => 'Memory',
+				'tools_file' => self::fixture( 'memory.tools.json' ),
+				'tools'      => array(
+					'acme/recall' => array(
+						'execute_callback'    => $execute ?? static fn() => array(),
+						'permission_callback' => static fn() => true,
+					),
+				),
+			)
+		);
+		$this->assertTrue( $this->add_feature( $feature ), implode( ' ', $this->new_problems() ) );
+		$this->switch_feature( 'memory', true );
+	}
+
 	private static function handlers(): array {
 		return array(
 			'execute_callback'    => static fn() => array(),

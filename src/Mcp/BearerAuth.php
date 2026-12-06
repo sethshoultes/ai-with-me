@@ -8,6 +8,7 @@
 
 namespace AIWithMe\Mcp;
 
+use AIWithMe\OAuth\Ceiling;
 use AIWithMe\OAuth\Metadata;
 use AIWithMe\OAuth\Tokens;
 use AIWithMe\Plugin;
@@ -24,10 +25,10 @@ final class BearerAuth {
 	 */
 	private static ?int $listed_grant = null;
 
-	/** @var array{grant_id: int, client_name: string}|null Set on each signed-in pass, cleared on any other. */
+	/** @var array{grant_id: int, client_name: string, memory_levels: string[]}|null Set on each signed-in pass, cleared on any other. */
 	private static ?array $connection = null;
 
-	/** @return array{grant_id: int, client_name: string}|null What Connection::current() reports. */
+	/** @return array{grant_id: int, client_name: string, memory_levels: string[]}|null What Connection reports. */
 	public static function connection(): ?array {
 		return self::$connection;
 	}
@@ -65,20 +66,31 @@ final class BearerAuth {
 		$signed = false;
 		try {
 			if ( null !== $access && self::$listed_grant === $access->grant_id ) {
+				self::$connection = array(
+					'grant_id'      => $access->grant_id,
+					'client_name'   => $access->client_name,
+					'memory_levels' => $access->memory_levels,
+				);
+				// The ceiling comes before the sign-in, so core's set_current_user hooks (kses_init decides from
+				// unfiltered_html whether saves are filtered) see the narrowed capabilities. wp_set_current_user()
+				// fires nothing when that user is already current, so kses is also decided again explicitly after it.
+				Ceiling::apply( $access->user_id, $access->grant_id, $access->role );
 				wp_set_current_user( $access->user_id );
+				kses_init();
+				if ( function_exists( '_wp_footnotes_kses_init' ) ) {
+					_wp_footnotes_kses_init();
+				}
 				$signed = current_user_can( 'edit_posts' );
 			}
 		} finally {
 			// Nobody is signed in on a refusal or a fault, so it is a 401 whatever cookie came with the request.
 			if ( ! $signed ) {
 				wp_set_current_user( 0 );
+				Ceiling::clear();
 			}
 			// The route runs this check several times per request (the dispatch, then the Allow header); each pass
 			// leaves the connection matching what it signed in, or none.
-			self::$connection = $signed ? array(
-				'grant_id'    => $access->grant_id,
-				'client_name' => $access->client_name,
-			) : null;
+			self::$connection = $signed ? self::$connection : null;
 		}
 		if ( $signed ) {
 			return true;
@@ -131,6 +143,25 @@ final class BearerAuth {
 		if ( 401 === $res->get_status() ) {
 			$error = null === self::token_from( $r ) ? '' : 'error="invalid_token", ';
 			$res->header( 'WWW-Authenticate', 'Bearer realm="mcp", ' . $error . 'resource_metadata="' . Metadata::resource_metadata_url() . '"' );
+		}
+		return $res;
+	}
+
+	/**
+	 * On rest_post_dispatch, last: the MCP request is answered, so its connection and ceiling end here, and the person
+	 * is signed out, so nothing after the dispatch (rest_pre_serve_request, the echo, shutdown) runs as them with their
+	 * full capabilities. Only for the MCP route, so a tool's own inner REST call does not end them.
+	 *
+	 * @param mixed            $res Response.
+	 * @param \WP_REST_Server  $s   Server.
+	 * @param \WP_REST_Request $r   Request.
+	 * @return mixed
+	 */
+	public static function end( $res, $s, $r ) {
+		if ( $r instanceof WP_REST_Request && self::is_mcp_route( $r->get_route() ) ) {
+			self::$connection = null;
+			Ceiling::clear();
+			wp_set_current_user( 0 );
 		}
 		return $res;
 	}

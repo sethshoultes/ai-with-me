@@ -12,6 +12,7 @@
  *             'consent'    => 'Save and recall notes on this site.',
  *             'tools_file' => __DIR__ . '/tools/notes.tools.json',
  *             'store'      => array( 'topics' => 'list' ), // optional, contract 2 or later; see Store\Stores
+ *             'stores'     => array( 'log' => array( 'fields' => array( 'action' => 'string' ), 'site' => true ) ), // optional, contract 3
  *             'tools'      => array(
  *                 'acme/remember' => array( 'execute_callback' => ..., 'permission_callback' => ... ),
  *             ),
@@ -33,11 +34,14 @@ defined( 'ABSPATH' ) || exit;
 
 final class Features {
 
-	/** The contract version this core knows. Changed only by adding. 2 added the store (`store` in register()). */
-	public const CONTRACT = 2;
+	/** The contract version this core knows. Changed only by adding. 2 added the store (`store` in register()), 3 named stores (`stores`). */
+	public const CONTRACT = 3;
 
 	/** The first contract version whose features may declare a store. */
 	public const STORE_CONTRACT = 2;
+
+	/** The first contract version whose features may declare named stores beside their own. */
+	public const STORES_CONTRACT = 3;
 
 	public const ACTION = 'aiwm_register_features';
 
@@ -182,6 +186,7 @@ final class Features {
 			'default_on'  => $core && ( $feature['default_on'] ?? true ),
 			'tools'       => $tools,
 			'store'       => $feature['store'] ?? null,
+			'stores'      => $feature['stores'] ?? array(),
 		);
 		return true;
 	}
@@ -208,6 +213,16 @@ final class Features {
 				return sprintf( __( 'a store needs contract version %d or later.', 'ai-with-me' ), self::STORE_CONTRACT );
 			}
 			$problem = Stores::problem( $feature['store'] );
+			if ( null !== $problem ) {
+				return $problem;
+			}
+		}
+		if ( array_key_exists( 'stores', $feature ) ) {
+			if ( $contract < self::STORES_CONTRACT || ! isset( $feature['store'] ) ) {
+				/* translators: %d: contract version. */
+				return sprintf( __( 'named stores need contract version %d or later and a store of its own.', 'ai-with-me' ), self::STORES_CONTRACT );
+			}
+			$problem = Stores::named_problem( $feature['stores'] );
 			if ( null !== $problem ) {
 				return $problem;
 			}
@@ -375,6 +390,11 @@ final class Features {
 		return self::$features[ $id ]['store'] ?? null;
 	}
 
+	/** @return array<string,array{fields: array<string,string>, site?: bool}> The named stores feature $id declared, by name. */
+	public static function named_stores( string $id ): array {
+		return self::$features[ $id ]['stores'] ?? array();
+	}
+
 	/**
 	 * The switch's key in Features::OPTION, and the store's scope: the provider's plugin basename and the feature id, so
 	 * a different plugin registering the same id later inherits neither the switch nor the records. Null for an unknown
@@ -483,8 +503,8 @@ final class Features {
 	}
 
 	/**
-	 * What a grant is served: $names (from served_names()) without the publish tools until its person switched
-	 * publishing on for it. The one filter for serving and for the connections screen.
+	 * What a grant is served: $names (from served_names()) without the publish tools while its publish_on gate is
+	 * unset (set by a May do that may publish). The one filter for serving and for the connections screen.
 	 */
 	public static function for_grant( array $names, ?string $publish_on ): array {
 		return null === $publish_on ? array_values( array_diff( $names, self::publish_tools() ) ) : $names;

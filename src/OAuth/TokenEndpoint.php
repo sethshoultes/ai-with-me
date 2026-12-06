@@ -81,7 +81,7 @@ final class TokenEndpoint {
 		if ( is_wp_error( $code ) ) {
 			return $code;
 		}
-		$grant = Tokens::create_grant( $client_id, $code['user_id'], $code['abilities'] );
+		$grant = Tokens::create_grant( $client_id, $code['user_id'], $code['abilities'], $code['role'], $code['memory_levels'] );
 		if ( 0 === $grant ) {
 			return new WP_Error( 'server_error', __( 'The connection could not be saved.', 'ai-with-me' ), array( 'status' => 500 ) );
 		}

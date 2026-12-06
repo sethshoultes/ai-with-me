@@ -26,8 +26,12 @@ final class Checked implements Store {
 	/** wp_is_uuid() has no /D, so its $ also matches before a trailing newline. */
 	private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
 
-	/** @param array<string,string> $fields Declared fields, name => type. */
-	public function __construct( private readonly Provider $inner, private readonly array $fields ) {}
+	/**
+	 * @param array<string,string> $fields     Declared fields, name => type.
+	 * @param bool                 $site_owned Whether owner 0, the site, is accepted as well as a user id: only in a named
+	 *                                         store declared site-owned, never in a feature's own store (#113).
+	 */
+	public function __construct( private readonly Provider $inner, private readonly array $fields, private readonly bool $site_owned = false ) {}
 
 	/** A real UTC date and time in `Y-m-d H:i:s`, not just its shape. */
 	private static function is_time( string $t ): bool {
@@ -40,7 +44,7 @@ final class Checked implements Store {
 		if ( 1 !== preg_match( self::UUID, $r->id ) ) {
 			return 'id is not a UUID';
 		}
-		if ( $r->owner < 1 ) {
+		if ( $r->owner < 1 && ! ( $this->site_owned && 0 === $r->owner ) ) {
 			return 'owner is not a user id';
 		}
 		if ( ! self::is_time( $r->created ) || ! self::is_time( $r->updated ) ) {

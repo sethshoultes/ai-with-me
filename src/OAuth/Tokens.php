@@ -38,12 +38,18 @@ final class Tokens {
 	private const STAMP_EVERY = MINUTE_IN_SECONDS;
 
 	/**
-	 * Creates a grant. Returns its id, or 0 for a user id below 1, an unknown client or a failed insert.
+	 * Creates a grant. Returns its id, or 0 for a user id below 1, an unknown client, a ceiling that is unknown or above
+	 * the person's own (consent refuses one already; checked again here as defence in depth), or a failed insert.
 	 *
 	 * @param array<int,array> $abilities The approval entries the code carries (Features::approvals()), stored as they are.
+	 * @param string           $role      The role ceiling the person chose (Ceiling::ROLES).
+	 * @param string[]|null    $levels    The memory levels the code carries (#113). Null, for a caller that asks none, is
+	 *                                    what connections had (Levels::BACKFILL); an empty list or an unknown level makes
+	 *                                    no grant, so a wider default is never stored silently.
 	 */
-	public static function create_grant( string $client_id, int $user_id, array $abilities ): int {
-		$client = $user_id >= 1 ? Clients::find( $client_id ) : null;
+	public static function create_grant( string $client_id, int $user_id, array $abilities, string $role, ?array $levels = null ): int {
+		$levels = null === $levels ? Levels::BACKFILL : Levels::clean( $levels );
+		$client = null !== $levels && $user_id >= 1 && Ceiling::allows( $user_id, $role ) ? Clients::find( $client_id ) : null;
 		if ( null === $client ) {
 			return 0;
 		}
@@ -52,11 +58,16 @@ final class Tokens {
 		$ok = $wpdb->insert(
 			self::grants(),
 			array(
-				'client_id'   => $client['client_id'],
-				'user_id'     => $user_id,
-				'client_name' => $client['client_name'],
-				'abilities'   => (string) wp_json_encode( $abilities ),
-				'created_at'  => self::now(),
+				'client_id'     => $client['client_id'],
+				'user_id'       => $user_id,
+				'client_name'   => $client['client_name'],
+				'abilities'     => (string) wp_json_encode( $abilities ),
+				'role'          => $role,
+				'memory_levels' => (string) wp_json_encode( $levels ),
+				// The internal publish gate (never shown): the picked May do is the person's recorded act, so it is
+				// open exactly when that role may publish and publishing is on site-wide (its switch clears the gate).
+				'publish_on'    => Ceiling::can_publish( $role ) && Features::is_on( 'publish' ) ? self::now() : null,
+				'created_at'    => self::now(),
 			)
 		);
 		return $ok ? (int) $wpdb->insert_id : 0;
@@ -102,10 +113,14 @@ final class Tokens {
 
 	/**
 	 * The grant behind a live access token, or null for an unknown, expired or revoked token, a refresh token or a
-	 * revoked grant. abilities is the names served now from the stored approvals (Features::served_names()). With
-	 * $stamp, stamps the grant's last_used at most once a minute; without it, writes nothing.
+	 * revoked grant, or one whose ceiling is not a known one. abilities is the names served now from the stored
+	 * approvals (Features::served_names()). With $stamp, stamps the grant's last_used at most once a minute; without
+	 * it, writes nothing.
 	 *
-	 * @return object{grant_id: int, user_id: int, client_id: string, client_name: string, abilities: string[]}|null
+	 * memory_levels is the grant's memory levels (#113): none unless it approved a memory tool, and Public only for a
+	 * missing or garbled list (Levels::decode()).
+	 *
+	 * @return object{grant_id: int, user_id: int, client_id: string, client_name: string, role: string, abilities: string[], memory_levels: string[]}|null
 	 */
 	public static function validate_access( string $token, bool $stamp = true ): ?object {
 		global $wpdb;
@@ -113,14 +128,14 @@ final class Tokens {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				"SELECT g.id, g.user_id, g.client_id, g.client_name, g.abilities, g.publish_on FROM %i t JOIN %i g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = 'access' AND t.revoked = 0 AND t.expires_at > %s AND g.revoked_at IS NULL",
+				"SELECT g.id, g.user_id, g.client_id, g.client_name, g.abilities, g.publish_on, g.role, g.memory_levels FROM %i t JOIN %i g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = 'access' AND t.revoked = 0 AND t.expires_at > %s AND g.revoked_at IS NULL",
 				self::tokens(),
 				self::grants(),
 				hash( 'sha256', $token ),
 				$now
 			)
 		);
-		if ( null === $row ) {
+		if ( null === $row || ! Ceiling::is_role( $row->role ) ) {
 			return null;
 		}
 		if ( $stamp ) {
@@ -129,11 +144,14 @@ final class Tokens {
 		}
 		$abilities = json_decode( (string) $row->abilities, true );
 		return (object) array(
-			'grant_id'    => (int) $row->id,
-			'user_id'     => (int) $row->user_id,
-			'client_id'   => (string) $row->client_id,
-			'client_name' => (string) $row->client_name,
-			'abilities'   => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), $row->publish_on ),
+			'grant_id'      => (int) $row->id,
+			'user_id'       => (int) $row->user_id,
+			'client_id'     => (string) $row->client_id,
+			'client_name'   => (string) $row->client_name,
+			'role'          => (string) $row->role,
+			// Publishing needs the switch AND a ceiling that may publish: under drafts the publish tools are not served.
+			'abilities'     => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), Ceiling::can_publish( $row->role ) ? $row->publish_on : null ),
+			'memory_levels' => Levels::holds_memory( $abilities ) ? Levels::decode( $row->memory_levels ) : array(),
 		);
 	}
 

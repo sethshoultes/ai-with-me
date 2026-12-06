@@ -15,6 +15,8 @@ use AIWithMe\Abilities\Terms;
 use AIWithMe\Abilities\Write;
 use AIWithMe\Admin\Connections;
 use AIWithMe\Admin\Health;
+use AIWithMe\Admin\Menu;
+use AIWithMe\Admin\Steps;
 use AIWithMe\Http\NoCache;
 use AIWithMe\Mcp\BearerAuth;
 use AIWithMe\Mcp\Server;
@@ -33,7 +35,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.3.1';
+	public const VERSION = '0.4.0';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */
@@ -57,14 +59,17 @@ final class Plugin {
 		add_action( 'wp_abilities_api_init', array( Features::class, 'register_abilities' ) );
 		add_action( 'parse_request', array( Metadata::class, 'serve_root' ), 0 );
 		add_action( 'parse_request', array( Consent::class, 'serve' ), 1 );
+		add_action( 'parse_request', array( Steps::class, 'serve' ), 1 );
 		add_action( 'rest_api_init', array( Routes::class, 'register' ) );
 		add_action( 'mcp_adapter_init', array( Server::class, 'create' ) );
 		add_filter( 'mcp_adapter_initialize_response', array( Server::class, 'initialize_response' ), 10, 3 );
 		add_filter( 'rest_post_dispatch', array( BearerAuth::class, 'challenge' ), 10, 3 );
+		add_filter( 'rest_post_dispatch', array( BearerAuth::class, 'end' ), PHP_INT_MAX, 3 );
 		add_filter( 'rest_exposed_cors_headers', array( BearerAuth::class, 'expose_headers' ), 10, 2 );
 		add_filter( 'rest_allowed_cors_headers', array( BearerAuth::class, 'allow_headers' ), 10, 2 );
 		NoCache::register();
 		Connections::register();
+		Menu::register();
 		Health::register();
 		add_filter( 'debug_information', array( RateLimit::class, 'debug_information' ) );
 		add_action( 'deleted_user', array( Tokens::class, 'revoke_user' ) );
@@ -134,7 +139,7 @@ final class Plugin {
 			$base + array(
 				'id'      => 'publish',
 				'label'   => __( 'Publishing', 'ai-with-me' ),
-				'consent' => __( 'Publish, schedule and unpublish your own posts. Off until you switch it on for this app in Settings > AI connections, where each one is listed with an undo.', 'ai-with-me' ),
+				'consent' => __( 'Publish, schedule and unpublish your own posts, when what this app may do includes publishing. Every post it publishes is listed with an undo.', 'ai-with-me' ),
 				'tools'   => array(
 					Publish::PUBLISH_NAME   => array( 'execute_callback' => array( Publish::class, 'publish' ) ) + $can,
 					Publish::UNPUBLISH_NAME => array( 'execute_callback' => array( Publish::class, 'unpublish' ) ) + $can,

@@ -11,6 +11,7 @@ use AIWithMe\OAuth\AuthCodes;
 use AIWithMe\OAuth\Cimd;
 use AIWithMe\OAuth\Clients;
 use AIWithMe\OAuth\Consent;
+use AIWithMe\OAuth\Levels;
 use AIWithMe\OAuth\Metadata;
 use AIWithMe\Schema;
 
@@ -126,9 +127,13 @@ class ConsentTest extends WP_UnitTestCase {
 		return $h['scheme'] . '://' . $h['host'] . ( null === $port ? '' : ':' . $port );
 	}
 
-	/** A POST from the browser; $origin is the Origin header, the site's own unless given. */
+	/**
+	 * A POST from the browser; $origin is the Origin header, the site's own unless given. The role is the suggested
+	 * author unless $post names one; a null role sends none.
+	 */
 	private function post( array $post, array $cookies, ?int $user = null, ?string $origin = 'own' ): Reply {
 		wp_set_current_user( $user ?? $this->editor );
+		$post = array_filter( $post + array( 'role' => 'author' ), static fn( $v ) => null !== $v );
 		return Consent::reply( 'POST', array(), $post, $cookies, $user ?? $this->editor, 'own' === $origin ? self::own_origin() : $origin );
 	}
 
@@ -286,14 +291,45 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'st/a+te', $r->body, 'The state never reaches the page.' );
 	}
 
-	public function test_page_lists_core_features_and_says_publishing_waits_for_the_switch(): void {
+	public function test_page_names_the_app_the_site_and_the_signed_in_person(): void {
+		wp_update_user(
+			array(
+				'ID'           => $this->editor,
+				'display_name' => 'Pat Smith',
+			)
+		);
+		$body = $this->get( $this->query() )->body;
+		$host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+		$this->assertStringContainsString( '<h1>Example App wants to work on<br>' . $host . '</h1>', $body );
+		$this->assertStringContainsString( '<p class="who">Signed in as Pat Smith. <a href="', $body );
+		$this->assertStringContainsString( '<div class="mark" aria-hidden="true">E</div>', $body );
+		$this->assertStringNotContainsString( 'class="as-box"', $body, 'the old Connecting as box is gone' );
+		$this->assertStringNotContainsString( esc_html( get_userdata( $this->editor )->user_email ), $body, 'no email is shown' );
+	}
+
+	public function test_not_you_signs_out_and_returns_to_the_same_request(): void {
+		$query = $this->query( array( 'state' => substr( str_pad( 'st/a+te=1&x%', Consent::MAX_STATE, '/+%' ), 0, Consent::MAX_STATE ) ) );
+		$body  = $this->get( $query )->body;
+		$this->assertSame( 1, preg_match( '/<a href="([^"]+)">Not you\?<\/a>/', $body, $m ) );
+		$href = wp_specialchars_decode( $m[1] );
+		parse_str( (string) wp_parse_url( $href, PHP_URL_QUERY ), $logout );
+		$this->assertSame( 'logout', $logout['action'] );
+		$this->assertNotEmpty( $logout['_wpnonce'] );
+		$this->assertStringStartsWith( Consent::url() . '?', $logout['redirect_to'] );
+		parse_str( (string) wp_parse_url( $logout['redirect_to'], PHP_URL_QUERY ), $back );
+		foreach ( array( 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method' ) as $key ) {
+			$this->assertSame( $query[ $key ], $back[ $key ], $key );
+		}
+	}
+
+	public function test_page_lists_core_features_and_says_publishing_follows_the_choice(): void {
 		$r = $this->get( $this->query() );
 		foreach ( Features::listed() as $feature ) {
 			$this->assertTrue( $feature['core'] );
 			$this->assertStringContainsString( '<strong>' . esc_html( $feature['label'] ) . '</strong>: ' . esc_html( $feature['consent'] ), $r->body );
 		}
 		$this->assertCount( 5, Features::listed() );
-		$this->assertStringContainsString( 'AI With Me&#039;s own features write drafts by default. They publish only after you switch publishing on for this app, and they never delete posts.', $r->body );
+		$this->assertStringContainsString( 'AI With Me&#039;s own features publish only when what you pick above includes publishing, and they never delete posts.', $r->body );
 		$this->assertStringNotContainsString( '(from ', $r->body, 'core features name no plugin' );
 		// Core's own destructive tools get core's wording too.
 		$this->assertStringContainsString( 'Update draft post can change or remove what is already on this site.', $r->body );
@@ -554,7 +590,7 @@ class ConsentTest extends WP_UnitTestCase {
 				'destructive' => false,
 			),
 		);
-		$code      = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, $abilities );
+		$code      = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, $abilities, \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 		global $wpdb;
 		$stored = (string) $wpdb->get_var( "SELECT GROUP_CONCAT(option_name, option_value) FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_code\_%'" ); // phpcs:ignore WordPress.DB
 		$this->assertStringContainsString( hash( 'sha256', $code ), $stored );
@@ -565,9 +601,11 @@ class ConsentTest extends WP_UnitTestCase {
 		unset( $redeemed['issued_at'] );
 		$this->assertSame(
 			array(
-				'user_id'   => $this->editor,
-				'scope'     => 'site',
-				'abilities' => $abilities,
+				'user_id'       => $this->editor,
+				'scope'         => 'site',
+				'abilities'     => $abilities,
+				'role'          => 'editor',
+				'memory_levels' => array( 'public', 'private' ),
 			),
 			$redeemed
 		);
@@ -583,7 +621,7 @@ class ConsentTest extends WP_UnitTestCase {
 			array( 'another-client', self::REDIRECT, self::VERIFIER ),
 		);
 		foreach ( $wrong as $i => $args ) {
-			$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array() );
+			$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 			$this->assertWPError( AuthCodes::redeem( $code, ...$args, ...array( null ) ), (string) $i );
 			// A failed attempt still uses the code up.
 			$this->assertWPError( AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null ), (string) $i );
@@ -593,7 +631,7 @@ class ConsentTest extends WP_UnitTestCase {
 
 	public function test_code_expires_after_60_seconds(): void {
 		$this->assertSame( 60, AuthCodes::TTL );
-		$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array() );
+		$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 		global $wpdb;
 		$name = (string) $wpdb->get_var( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_code\_%'" ); // phpcs:ignore WordPress.DB
 		$end  = (int) substr( $name, strrpos( $name, '_' ) + 1 );
@@ -611,12 +649,12 @@ class ConsentTest extends WP_UnitTestCase {
 
 	public function test_purge_removes_expired_rows_when_a_code_is_issued(): void {
 		global $wpdb;
-		AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array() );
+		AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 		$aged = (string) $wpdb->get_var( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_code\_%'" ); // phpcs:ignore WordPress.DB
 		$past = substr( $aged, 0, strrpos( $aged, '_' ) + 1 ) . ( time() - 1 );
 		$wpdb->update( $wpdb->options, array( 'option_name' => $past ), array( 'option_name' => $aged ) ); // phpcs:ignore WordPress.DB
 
-		AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array() );
+		AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 		$names = $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_code\_%'" ); // phpcs:ignore WordPress.DB
 		$this->assertCount( 1, $names );
 		$this->assertNotContains( $past, $names );
@@ -678,7 +716,7 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertWPError( $err );
 		$this->assertSame( 'invalid_grant', $err->get_error_code() );
 
-		$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', 'https://other.example.org/mcp', $this->editor, array() );
+		$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', 'https://other.example.org/mcp', $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) );
 		$this->assertWPError( AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null ), 'A code for another resource does not redeem for the default.' );
 	}
 
@@ -779,5 +817,300 @@ class ConsentTest extends WP_UnitTestCase {
 		$r = $this->get( $this->query( array( 'state' => str_repeat( 's', Consent::MAX_STATE + 1 ) ) ) );
 		$this->assertSame( 400, $r->status );
 		$this->assertArrayNotHasKey( 'Location', $r->headers );
+	}
+
+	// The role ceiling (#107).
+
+	/** @return array<string,array{checked: bool, disabled: bool}> Each role radio on a page, by value. */
+	private static function radios( string $body ): array {
+		preg_match_all( '/<input type="radio" name="role" value="([a-z]+)"( checked=\'checked\')?( disabled=\'disabled\')?>/', $body, $m, PREG_SET_ORDER );
+		$out = array();
+		foreach ( $m as $r ) {
+			$out[ $r[1] ] = array(
+				'checked'  => '' !== ( $r[2] ?? '' ),
+				'disabled' => '' !== ( $r[3] ?? '' ),
+			);
+		}
+		return $out;
+	}
+
+	public function test_the_page_offers_four_ceilings_preselects_author_and_disables_those_above_the_person(): void {
+		$body = $this->get( $this->query() )->body;
+		$this->assertStringContainsString( '<legend>Example App may</legend>', $body );
+		foreach ( array( 'Write drafts', 'You publish them', 'Publish its own posts', 'Like an Author', 'Edit anything', 'Like an Editor', 'Everything I can do', 'Like an Administrator' ) as $text ) {
+			$this->assertStringContainsString( $text, $body );
+		}
+		$no  = array(
+			'checked'  => false,
+			'disabled' => false,
+		);
+		$yes = array_merge( $no, array( 'checked' => true ) );
+		$up  = array_merge( $no, array( 'disabled' => true ) );
+		// An editor: administrator is above them.
+		$this->assertSame( array( 'drafts' => $no, 'author' => $yes, 'editor' => $no, 'administrator' => $up ), self::radios( $body ) );
+		$this->assertSame( 1, substr_count( $body, '(above your own role)' ) );
+
+		// An administrator may pick any; a contributor only drafts, which is then the one chosen.
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$this->assertSame( array( 'drafts' => $no, 'author' => $yes, 'editor' => $no, 'administrator' => $no ), self::radios( $this->get( $this->query(), $admin )->body ) );
+		$contributor = self::factory()->user->create( array( 'role' => 'contributor' ) );
+		$this->assertSame( array( 'drafts' => $yes, 'author' => $up, 'editor' => $up, 'administrator' => $up ), self::radios( $this->get( $this->query(), $contributor )->body ) );
+	}
+
+	public function test_the_features_and_warnings_stay_below_the_choice_in_what_it_can_use(): void {
+		$body    = $this->get( $this->query() )->body;
+		$details = strpos( $body, '<details><summary>What it can use</summary>' );
+		$this->assertNotFalse( $details );
+		$this->assertGreaterThan( strpos( $body, '</fieldset>' ), $details );
+		$this->assertGreaterThan( $details, strpos( $body, 'Update draft post can change or remove what is already on this site.' ) );
+		$this->assertGreaterThan( $details, strpos( $body, 'Only allow this if you just started connecting an AI app yourself.' ) );
+		$this->assertLessThan( strpos( $body, '</details>' ), strpos( $body, 'Sends you back to' ) );
+	}
+
+	public function test_memory_is_promised_only_when_a_feature_that_keeps_notes_is_on(): void {
+		$this->assertStringNotContainsString( 'also gets your memory', $this->get( $this->query() )->body );
+		$this->assertStringContainsString( '<p class="later">Change any of this later under AI With Me.</p>', $this->get( $this->query() )->body );
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'store' => array( 'topics' => 'list' ) ) ) ), implode( ' ', $this->new_problems() ) );
+		$this->switch_feature( 'notes', true );
+		$this->assertStringContainsString( '<p class="later">Example App also gets your memory: it can read and save notes. Change any of this later under AI With Me.</p>', $this->get( $this->query() )->body );
+	}
+
+	public function test_allow_carries_the_chosen_ceiling_to_the_code(): void {
+		foreach ( array( 'drafts', 'author', 'editor' ) as $role ) {
+			list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+			$q                      = $this->redirected( $this->post( $post + array( 'decision' => 'allow', 'role' => $role ), $cookies ) );
+			$this->assertSame( $role, AuthCodes::redeem( $q['code'], $this->client_id, self::REDIRECT, self::VERIFIER, null )['role'] );
+		}
+	}
+
+	public function test_a_missing_unknown_or_higher_ceiling_is_refused_stores_nothing_and_shows_the_page_again(): void {
+		global $wpdb;
+		$codes = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_code\_%'" ); // phpcs:ignore WordPress.DB
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		foreach ( array( null, '', 'Author', 'superuser', array( 'author' ), 'administrator' ) as $role ) {
+			$r = $this->post( $post + array( 'decision' => 'allow', 'role' => $role ), $cookies );
+			$this->assertSame( 400, $r->status, (string) wp_json_encode( $role ) );
+			$this->assertArrayNotHasKey( 'Location', $r->headers );
+			$this->assertStringContainsString( '<p class="error" role="alert">Choose what Example App may do. It cannot be given more than your own role allows.</p>', $r->body );
+			$this->assertSame( 4, count( self::radios( $r->body ) ), 'the choice is shown again' );
+			$this->assertSame( 0, $codes() );
+		}
+		// The other direction: the same request, still unused, takes an allowed ceiling.
+		$q = $this->redirected( $this->post( $post + array( 'decision' => 'allow', 'role' => 'editor' ), $cookies ) );
+		$this->assertSame( 'editor', AuthCodes::redeem( $q['code'], $this->client_id, self::REDIRECT, self::VERIFIER, null )['role'] );
+	}
+
+	public function test_a_refused_ceiling_still_needs_the_cookie_and_the_same_person(): void {
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$higher                 = $post + array( 'decision' => 'allow', 'role' => 'administrator' );
+		$this->assertSame( 403, $this->post( $higher, array() )->status );
+		$other = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$this->assertSame( 403, $this->post( $higher, $cookies, $other )->status );
+		$this->assertSame( 400, $this->post( $higher, $cookies )->status );
+	}
+
+	public function test_a_refused_ceiling_is_not_shown_again_once_the_features_changed(): void {
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$this->switch_feature( 'images', false );
+		$r = $this->post( $post + array( 'decision' => 'allow', 'role' => 'administrator' ), $cookies );
+		$this->assertSame( 400, $r->status );
+		$this->assertStringContainsString( 'invalid_request', $r->body );
+		$this->assertSame( array(), self::radios( $r->body ) );
+	}
+
+	public function test_cancel_needs_no_ceiling(): void {
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$q                      = $this->redirected( $this->post( $post + array( 'decision' => 'cancel', 'role' => null ), $cookies ) );
+		$this->assertSame( 'access_denied', $q['error'] );
+	}
+
+	public function test_the_allow_screen_preselects_the_saved_default_only_while_it_is_allowed(): void {
+		$checked = static fn( string $body ) => array_keys( array_filter( self::radios( $body ), static fn( $r ) => $r['checked'] ) );
+		update_user_meta( $this->editor, 'aiwm_allow_default', 'editor' );
+		$this->assertSame( array( 'editor' ), $checked( $this->get( $this->query() )->body ) );
+		update_user_meta( $this->editor, 'aiwm_allow_default', 'drafts' );
+		$this->assertSame( array( 'drafts' ), $checked( $this->get( $this->query() )->body ) );
+		// Above the person, or not a ceiling: back to author.
+		foreach ( array( 'administrator', 'superuser', '' ) as $bad ) {
+			update_user_meta( $this->editor, 'aiwm_allow_default', $bad );
+			$this->assertSame( array( 'author' ), $checked( $this->get( $this->query() )->body ), $bad );
+		}
+		// A default that later outranks the person (demoted) is not preselected either.
+		update_user_meta( $this->editor, 'aiwm_allow_default', 'editor' );
+		( new WP_User( $this->editor ) )->set_role( 'author' );
+		$this->assertSame( array( 'author' ), $checked( $this->get( $this->query() )->body ) );
+		// The preselection is never what the server trusts: a higher posted role is still refused.
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$this->assertSame( 400, $this->post( $post + array( 'decision' => 'allow', 'role' => 'editor' ), $cookies )->status );
+	}
+
+	// "<App> can see": the memory levels (#113 slice 1, Public and Private only).
+
+	/** @return array<string,bool> Each level checkbox on a page, by value: whether it is checked. */
+	private static function level_boxes( string $body ): array {
+		preg_match_all( '/<input type="checkbox" name="levels\[\]" value="([a-z]+)"( checked=\'checked\')?>/', $body, $m, PREG_SET_ORDER );
+		return array_combine( array_column( $m, 1 ), array_map( static fn( $r ) => '' !== ( $r[2] ?? '' ), $m ) );
+	}
+
+	/** Shows the page, allows with $levels (null sends none), and returns the redirect's query or the reply. */
+	private function allow_with( ?array $levels, string $role = 'author' ): Reply {
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$post                  += array(
+			'decision' => 'allow',
+			'role'     => $role,
+		);
+		if ( null !== $levels ) {
+			$post['levels'] = $levels;
+		}
+		return $this->post( $post, $cookies );
+	}
+
+	private function levels_of( Reply $r ): array {
+		return AuthCodes::redeem( $this->redirected( $r )['code'], $this->client_id, self::REDIRECT, self::VERIFIER, null )['memory_levels'];
+	}
+
+	public function test_can_see_shows_public_ticked_and_private_unticked_only_with_the_memory_feature(): void {
+		$off = $this->get( $this->query() )->body;
+		$this->assertSame( array(), self::level_boxes( $off ) );
+		$this->assertStringNotContainsString( 'can see', $off );
+
+		$this->memory_feature();
+		$body = $this->get( $this->query() )->body;
+		$this->assertSame(
+			array(
+				'public'  => true,
+				'private' => false,
+			),
+			self::level_boxes( $body )
+		);
+		$this->assertStringContainsString( '<fieldset class="levels"><legend>Example App can see</legend><p class="help">Your notes have levels. Pick which ones this app reads and writes.</p>', $body );
+		$this->assertStringContainsString( 'Things any of your AIs may know', $body );
+		$this->assertStringContainsString( 'Personal notes. Off unless you trust this app.', $body );
+		$this->assertStringNotContainsString( 'Team', $body );
+		$this->assertStringNotContainsString( 'also gets your memory', $body, 'the block replaces the memory line' );
+		$this->assertStringContainsString( '</fieldset><p class="later">Change any of this later under AI With Me.</p>', $body );
+		$this->assertGreaterThan( strpos( $body, '<legend>Example App may</legend>' ), strpos( $body, '<legend>Example App can see</legend>' ) );
+	}
+
+	public function test_team_is_offered_unticked_only_while_team_memory_is_on(): void {
+		$this->memory_feature();
+		add_filter( Levels::KNOWN_FILTER, static fn( $levels ) => array_merge( (array) $levels, array( 'team' ) ) );
+		$body = $this->get( $this->query() )->body;
+		$this->assertSame(
+			array(
+				'public'  => true,
+				'private' => false,
+				'team'    => false,
+			),
+			self::level_boxes( $body ),
+			'Team is offered, and starts unticked'
+		);
+		$this->assertStringContainsString( 'Notes and skills your whole team shares on this site.', $body );
+		$this->assertSame( array( 'public', 'team' ), $this->levels_of( $this->allow_with( array( 'team', 'public' ) ) ) );
+		$r = $this->allow_with( array( 'secret' ) );
+		$this->assertStringContainsString( 'Choose what Example App can see: Public, Private, Team or a mix.', $r->body );
+
+		remove_all_filters( Levels::KNOWN_FILTER );
+		$this->assertSame( array( 'public', 'private' ), array_keys( self::level_boxes( $this->get( $this->query() )->body ) ), 'off: no Team' );
+		$this->assertSame( 400, $this->allow_with( array( 'team' ) )->status, 'off: a posted Team is refused' );
+	}
+
+	public function test_allow_carries_the_ticked_levels_to_the_code(): void {
+		$this->memory_feature();
+		$this->assertSame( array( 'public' ), $this->levels_of( $this->allow_with( array( 'public' ) ) ) );
+		$this->assertSame( array( 'public', 'private' ), $this->levels_of( $this->allow_with( array( 'private', 'public', 'private' ) ) ) );
+		$this->assertSame( array( 'private' ), $this->levels_of( $this->allow_with( array( 'private' ) ) ) );
+	}
+
+	public function test_unknown_team_shared_or_nested_levels_are_refused_and_store_nothing(): void {
+		global $wpdb;
+		$this->memory_feature();
+		$codes = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_code\_%'" ); // phpcs:ignore WordPress.DB
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$post                  += array(
+			'decision' => 'allow',
+			'role'     => 'author',
+		);
+		foreach ( array( array( 'team' ), array( 'public', 'shared' ), array( 'secret' ), array( array( 'public' ) ), 'public' ) as $bad ) {
+			$sent = null === $bad ? $post : $post + array( 'levels' => $bad );
+			$r    = $this->post( $sent, $cookies );
+			$this->assertSame( 400, $r->status, (string) wp_json_encode( $bad ) );
+			$this->assertStringContainsString( '<p class="error" role="alert">Choose what Example App can see: Public, Private or both.</p>', $r->body );
+			$this->assertSame( 2, count( self::level_boxes( $r->body ) ), 'the choice is shown again' );
+			$this->assertSame( 0, $codes() );
+		}
+		// The other direction: the same request, still unused, takes known levels.
+		$this->assertSame( array( 'private' ), $this->levels_of( $this->post( $post + array( 'levels' => array( 'private' ) ), $cookies ) ) );
+	}
+
+	public function test_without_the_memory_feature_posted_levels_are_ignored_and_the_code_holds_public(): void {
+		$this->assertSame( Levels::DEFAULT, $this->levels_of( $this->allow_with( array( 'team', 'private' ) ) ) );
+		$this->assertSame( Levels::DEFAULT, $this->levels_of( $this->allow_with( null ) ) );
+	}
+
+	public function test_a_refused_level_still_needs_the_cookie_and_cancel_needs_no_levels(): void {
+		$this->memory_feature();
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$bad                    = $post + array(
+			'decision' => 'allow',
+			'role'     => 'author',
+			'levels'   => array( 'team' ),
+		);
+		$this->assertSame( 403, $this->post( $bad, array() )->status );
+		$this->assertSame( 'access_denied', $this->redirected( $this->post( $post + array( 'decision' => 'cancel' ), $cookies ) )['error'] );
+		$this->assertSame( 403, $this->post( $bad, $cookies )->status, 'cancel used the request up' );
+	}
+
+	public function test_no_levels_ticked_is_refused_with_its_one_line_and_stores_nothing(): void {
+		global $wpdb;
+		$this->memory_feature();
+		$codes = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_code\_%'" ); // phpcs:ignore WordPress.DB
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$post                  += array(
+			'decision' => 'allow',
+			'role'     => 'author',
+		);
+		foreach ( array( 'none sent' => $post, 'empty list' => $post + array( 'levels' => array() ) ) as $label => $sent ) {
+			$r = $this->post( $sent, $cookies );
+			$this->assertSame( 400, $r->status, $label );
+			$this->assertSame( 1, substr_count( $r->body, '<p class="error" role="alert">' ), $label );
+			$this->assertStringContainsString( '<p class="error" role="alert">Pick at least one, or leave this app without memory by disconnecting it.</p>', $r->body, $label );
+			$this->assertSame( 2, count( self::level_boxes( $r->body ) ), 'the choice is shown again' );
+			$this->assertSame( 0, $codes() );
+		}
+		// The other direction: one ticked level is accepted on the same request.
+		$this->assertSame( array( 'public' ), $this->levels_of( $this->post( $post + array( 'levels' => array( 'public' ) ), $cookies ) ) );
+	}
+
+	public function test_an_answer_whose_request_changed_between_its_read_and_its_take_is_refused(): void {
+		global $wpdb;
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$codes                  = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_code\_%'" ); // phpcs:ignore WordPress.DB
+		$finds                  = 0;
+		// Another answer lands between decide()'s read and its take: the stored request now holds another cookie.
+		$race = static function ( $q ) use ( $wpdb, &$finds ) {
+			if ( str_starts_with( $q, 'SELECT option_name, option_value' ) && str_contains( $q, 'consent' ) && 2 === ++$finds ) {
+				// Its columns in another order than OneTime's, so this filter does not count it.
+				$row  = $wpdb->get_row( "SELECT option_value, option_name FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\_consent\_%'", ARRAY_A ); // phpcs:ignore WordPress.DB
+				$data = json_decode( $row['option_value'], true );
+				$data['cookie_hash'] = hash( 'sha256', 'someone else' );
+				$wpdb->update( $wpdb->options, array( 'option_value' => (string) wp_json_encode( $data ) ), array( 'option_name' => $row['option_name'] ) ); // phpcs:ignore WordPress.DB
+			}
+			return $q;
+		};
+		add_filter( 'query', $race );
+		try {
+			$r = $this->post( $post + array( 'decision' => 'allow' ), $cookies );
+		} finally {
+			remove_filter( 'query', $race );
+		}
+		$this->assertSame( 2, $finds, 'the read, then the take' );
+		$this->assertSame( 403, $r->status );
+		$this->assertArrayNotHasKey( 'Location', $r->headers );
+		$this->assertSame( 0, $codes() );
+
+		// The other direction: an untouched request is accepted.
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$this->assertArrayHasKey( 'code', $this->redirected( $this->post( $post + array( 'decision' => 'allow' ), $cookies ) ) );
 	}
 }

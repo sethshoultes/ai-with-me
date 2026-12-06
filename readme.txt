@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.3.1
+Stable tag: 0.4.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -29,7 +29,7 @@ Then you open the link it gives you, read the draft, change what you like, and p
 
 **Drafts by default, publishing when you turn it on**
 
-Your AI app writes drafts. It can publish, schedule or unpublish your own posts only after you switch publishing on for that app in Settings > AI connections, where every publish is listed with an undo. An administrator can switch publishing off for the whole site. It never deletes anything, and it cannot change a post that is already live. Pages, comments, users, plugins and settings are out of reach.
+Your AI app writes drafts. It can publish, schedule or unpublish your own posts only when you allow it: you choose what each app may do when you connect it, and can change that in AI With Me, where every publish is listed with an undo. An administrator can switch publishing off for the whole site. It never deletes anything, and it cannot change a post that is already live. Pages, comments, users, plugins and settings are out of reach.
 
 **Who it works for**
 
@@ -42,7 +42,7 @@ AI apps that let you add your own connector. Your site needs a public https addr
 == Installation ==
 
 1. Install and activate the MCP Adapter plugin, which AI With Me needs. Then install and activate AI With Me. WordPress won't activate AI With Me until the adapter is active.
-2. Go to **Settings > AI connections** and copy the address on the "How to connect" line.
+2. Go to **AI With Me** and copy the address with the Copy button.
 3. In your AI app, add a custom connector and paste that address.
 4. The app sends you to your own site. Sign in if you aren't already, check the app's name and where it sends you back, and press **Allow**. Only allow it if you just started connecting an AI app yourself.
 5. Ask your app for a draft. It gives you a link. Open it, review, and publish in WordPress.
@@ -51,11 +51,11 @@ AI apps that let you add your own connector. Your site needs a public https addr
 
 = Will it ever publish something without me? =
 
-Not unless you turn it on. By default everything it writes is a draft that only you and your team can see until a person publishes it. If you switch publishing on for an app in Settings > AI connections, that app can publish and schedule your own posts, and each one is listed there with an undo. The undo cannot recall what publishing already sent out, such as feeds and emails.
+Not unless you allow it. With Drafts only, everything it writes is a draft that only you and your team can see until a person publishes it. If you let an app act as an Author or above, when you connect it or later in AI With Me, that app can publish and schedule your own posts, and each one is listed there with an undo. The undo cannot recall what publishing already sent out, such as feeds and emails.
 
 = Can another plugin add more? =
 
-Yes, but only if you let it. A plugin that adds tools starts switched off, and an administrator turns it on under **Settings > AI connections**. The sign-in page names the plugin that supplies each extra tool, and says in plain words what it can do, including when a tool can delete. If a plugin later swaps its provider, or a tool becomes able to delete, an app you already connected stops getting that tool. Nothing asks you about it. To use the tool again, connect the app again and read the sign-in page.
+Yes, but only if you let it. A plugin that adds tools starts switched off, and an administrator turns it on under **AI With Me**. The sign-in page names the plugin that supplies each extra tool, and says in plain words what it can do, including when a tool can delete. If a plugin later swaps its provider, or a tool becomes able to delete, an app you already connected stops getting that tool. Nothing asks you about it. To use the tool again, connect the app again and read the sign-in page.
 
 = Can it change a post that is already live? =
 
@@ -67,7 +67,7 @@ No. An image goes into your Media Library and has a public address straight away
 
 = How do I disconnect an app? =
 
-Go to **Settings > AI connections** and press **Disconnect** next to it. Its access stops at once. If an app was connected more than once, disconnect each entry.
+Go to **AI With Me** and press **Disconnect** next to it. Its access stops at once. If an app was connected more than once, disconnect each entry.
 
 = What if I delete a user or take away their editing rights? =
 
@@ -126,14 +126,25 @@ Replace the example address with the addresses your proxy connects from. Tools >
 
 == Changelog ==
 
+= 0.4.0 =
+* AI With Me now has its own menu in the WordPress sidebar, with one page: Connect an AI app, Your AI apps, Memory, and More. The old Settings pages send you there.
+* Connect an AI app: pick your app, copy the address, or scan a QR code on your phone. The steps for each app are on the page.
+* The Allow screen says who is signing in ("Signed in as ...") and has a "Not you?" link that signs out and comes back to the same screen.
+* The Allow screen lets you choose what the app may do: write drafts, publish its own posts, edit anything, or everything you can. You can change it later for each app, and it is enforced on every tool call. An app can never do more than you can.
+* Your AI apps shows who each app acts as, with Disconnect and "Let it publish" beside it.
+* The Allow screen now also shows what the app can see: Public notes (ticked) and Private notes (unticked). Each app in Your AI apps has its own Public and Private ticks, which save as you change them. An app that can see no notes can't be set by accident: pick at least one, or disconnect it.
+* Team memory: when the memory add-on's Team is on, the Allow screen offers Team.
+* For developers: an add-on can now keep site-owned records, owned by no one person, under its own approval on the Allow screen.
+* Twelve fixes to the AI With Me page after a first-time-user review: one sidebar item with no submenu, a notes list that says when it can't list, and clearer steps for each app.
+
 = 0.3.1 =
 * Switching publishing off for the whole site now turns it off for every app, however the setting is changed, including from the command line. Switching it back on starts every app off again.
 * Publish records are tidied daily: undone ones go, and the rest after 30 days. An app can unpublish only what it published in the last 30 days.
 
 = 0.3.0 =
-* Your AI app can now publish, schedule and unpublish your own posts, if you turn that on for it. Publishing is off for every app until you switch it on in Settings > AI connections.
+* Your AI app can now publish, schedule and unpublish your own posts, if you turn that on for it. Publishing is off for every app until you switch it on in AI With Me.
 * WordPress still decides: an app can publish only if the person it signs in as may publish posts, so a contributor's app never can.
-* Every publish is listed on Settings > AI connections with an undo. An administrator can switch publishing off for the whole site.
+* Every publish is listed on AI With Me with an undo. An administrator can switch publishing off for the whole site.
 
 = 0.2.2 =
 * A stored note's id must be exactly a UUID. An id with a line break after it is now refused, as any other bad id is.

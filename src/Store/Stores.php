@@ -4,7 +4,8 @@
  * Stores::for(); it never touches a table or a post type itself. One store is active per feature.
  *
  * Records are scoped by the feature's switch key, `<plugin basename>|<feature id>`, so a later plugin that reuses an id
- * never reads the records of the plugin that used it before.
+ * never reads the records of the plugin that used it before. A named store (contract 3) is `<switch key>/<name>`: more
+ * records under the same feature, its switch and its one approval, with no consent line of its own.
  *
  * @package AIWithMe
  */
@@ -25,6 +26,9 @@ final class Stores {
 	public const DEFAULT = 'tables';
 
 	public const MAX_FIELDS = 8;
+
+	/** The most named stores one feature may declare. */
+	public const MAX_NAMED = 4;
 
 	public const TYPES = array( 'string', 'int', 'bool', 'list' );
 
@@ -101,12 +105,40 @@ final class Stores {
 		return null;
 	}
 
+	/**
+	 * The first thing wrong with register()'s `stores`, or null: name => array( 'fields' => ..., 'site' => bool ).
+	 * `site` declares records owned by the site, owner 0, as well as by people.
+	 *
+	 * @param mixed $stores The `stores` value.
+	 */
+	public static function named_problem( mixed $stores ): ?string {
+		if ( ! is_array( $stores ) || array() === $stores || array_is_list( $stores ) || count( $stores ) > self::MAX_NAMED ) {
+			/* translators: %d: the most named stores a feature may declare. */
+			return sprintf( __( 'its stores must map up to %d names to a store each.', 'ai-with-me' ), self::MAX_NAMED );
+		}
+		foreach ( $stores as $name => $store ) {
+			if ( 1 !== preg_match( '/^[a-z][a-z0-9-]{0,31}$/D', (string) $name ) || ! is_array( $store ) || array_diff( array_keys( $store ), array( 'fields', 'site' ) ) || ! is_bool( $store['site'] ?? false ) ) {
+				return __( 'each named store needs a lowercase name, its fields, and site true or false.', 'ai-with-me' );
+			}
+			$problem = self::problem( $store['fields'] ?? null );
+			if ( null !== $problem ) {
+				return $problem;
+			}
+		}
+		return null;
+	}
+
 	/** The longest scope the providers can key: the tables' scope column. */
 	public const MAX_SCOPE = 191;
 
-	/** The scope a plugin's feature keeps its records under, for uninstall, when the feature is no longer registered. */
-	public static function scope( string $plugin_file, string $feature ): string {
-		return plugin_basename( $plugin_file ) . '|' . $feature;
+	/** The scope a plugin's feature, or one of its named stores, keeps its records under, for uninstall, when the feature is no longer registered. */
+	public static function scope( string $plugin_file, string $feature, ?string $name = null ): string {
+		return plugin_basename( $plugin_file ) . '|' . $feature . ( null === $name ? '' : '/' . $name );
+	}
+
+	/** Whether a provider by this name is registered now. */
+	public static function has_provider( string $name ): bool {
+		return isset( self::$providers[ $name ] );
 	}
 
 	/** The name of the provider $feature uses. */
@@ -116,10 +148,17 @@ final class Stores {
 		return is_string( $chosen ) ? $chosen : self::DEFAULT;
 	}
 
-	/** The store $feature declared, through its active provider, or a store that refuses everything. */
-	public static function for( string $feature ): Store {
+	/**
+	 * The store $feature declared, or its named store $name, through its active provider, or a store that refuses
+	 * everything. A site-owned named store is always core's tables: no other provider is built to hold records owned by
+	 * no user (a sweep for owners who are gone would delete them, and a store kept per person has no place for them).
+	 */
+	public static function for( string $feature, ?string $name = null ): Store {
 		$scope  = Features::switch_key( $feature ); // First: it runs the registry, so the fields below are known.
-		$fields = Features::store_fields( $feature );
+		$named  = null === $name ? null : ( Features::named_stores( $feature )[ $name ] ?? null );
+		$fields = null === $name ? Features::store_fields( $feature ) : ( $named['fields'] ?? null );
+		$site   = true === ( $named['site'] ?? false );
+		$scope  = null === $scope || null === $name ? $scope : $scope . '/' . $name;
 		if ( null !== $scope && strlen( $scope ) > self::MAX_SCOPE ) {
 			/* translators: %s: feature id. */
 			return new NoStore( sprintf( __( 'The feature "%s" comes from a plugin whose path is too long to keep records for.', 'ai-with-me' ), $feature ) );
@@ -128,12 +167,12 @@ final class Stores {
 			/* translators: %s: feature id. */
 			return new NoStore( sprintf( __( 'The feature "%s" declared no store.', 'ai-with-me' ), $feature ) );
 		}
-		$class = self::$providers[ self::active( $feature ) ] ?? null;
+		$class = self::$providers[ $site ? self::DEFAULT : self::active( $feature ) ] ?? null;
 		if ( null === $class ) {
 			/* translators: %s: feature id. */
 			return new NoStore( sprintf( __( 'The store chosen for "%s" is not available.', 'ai-with-me' ), $feature ) );
 		}
-		return new Checked( new $class( $scope, $fields, false ), $fields );
+		return new Checked( new $class( $scope, $fields, false ), $fields, $site );
 	}
 
 	/**
@@ -143,6 +182,10 @@ final class Stores {
 	public static function choose( string $feature, string $provider ): bool|WP_Error {
 		$scope = Features::switch_key( $feature );
 		$held  = self::for( $feature )->count( array() );
+		foreach ( Features::named_stores( $feature ) as $name => $named ) {
+			$n    = true === ( $named['site'] ?? false ) || is_wp_error( $held ) ? 0 : self::for( $feature, $name )->count( array() );
+			$held = is_wp_error( $n ) ? $n : ( is_wp_error( $held ) ? $held : $held + $n );
+		}
 		if ( is_wp_error( $held ) || null === $scope || 0 !== $held || ! isset( self::$providers[ $provider ] ) ) {
 			return is_wp_error( $held ) ? $held : new WP_Error( 'aiwm_store_choose', __( 'A store can be chosen only from those installed, and only while the feature holds no records.', 'ai-with-me' ) );
 		}
@@ -152,8 +195,8 @@ final class Stores {
 
 	/** Deletes a scope's records from one provider, or from every provider; returns how many. */
 	public static function purge( string $scope, ?string $provider = null ): int|WP_Error {
-		if ( strlen( $scope ) > self::MAX_SCOPE || 1 !== preg_match( '/^[^|]+\|[a-z0-9-]+$/D', $scope ) ) {
-			return new WP_Error( 'aiwm_store_invalid', __( 'A scope is a plugin basename, a "|" and a feature id.', 'ai-with-me' ) );
+		if ( strlen( $scope ) > self::MAX_SCOPE || 1 !== preg_match( '#^[^|]+\|[a-z0-9-]+(/[a-z][a-z0-9-]*)?$#D', $scope ) ) {
+			return new WP_Error( 'aiwm_store_invalid', __( 'A scope is a plugin basename, a "|" and a feature id, then a "/" and a store name for a named store.', 'ai-with-me' ) );
 		}
 		if ( array() === self::$providers || ( null !== $provider && ! isset( self::$providers[ $provider ] ) ) ) {
 			return new WP_Error( 'aiwm_no_store', __( 'That store is not available.', 'ai-with-me' ) );
@@ -175,6 +218,9 @@ final class Stores {
 	 * to remove; a provider that fails to answer is logged.
 	 */
 	public static function purge_owner( int $user_id ): void {
+		if ( $user_id < 1 ) {
+			return; // No user has that id, and owner 0 is the site's: a stray deleted_user call must never wipe it (#113).
+		}
 		$failed = array();
 		foreach ( self::$providers as $name => $class ) {
 			$n = $class::purge_owner( $user_id );

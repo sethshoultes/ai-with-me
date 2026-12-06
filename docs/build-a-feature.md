@@ -91,6 +91,7 @@ Register on the `aiwm_register_features` action. It runs once, before the Abilit
 | `tools` | One entry per tool, keyed by tool name, each with an `execute_callback` and a `permission_callback`. Both must be callable. |
 | `default_on` | Optional. Only features that ship with AI With Me can start on. Yours starts off whatever you pass. |
 | `store` | Optional, contract 2 or later. The fields your records carry, name => type. See "Keeping data" below. |
+| `stores` | Optional, contract 3 or later, beside a `store`. More stores under the same feature, by name. See "Named stores" below. |
 
 `register()` returns `true` when AI With Me accepted the feature and `false` when it refused it. A refusal also puts a notice on the site's admin screens that names your plugin and says why.
 
@@ -98,9 +99,9 @@ AI With Me finds your plugin from the file that called `register()`. You never p
 
 ## The contract version
 
-`contract` says which version of this page you built against. AI With Me today knows version 2. If you pass a version that is newer than the installed AI With Me knows, it refuses your feature and the notice asks the site owner to update AI With Me. If you leave the version out, or pass anything that is not a whole number of 1 or more, it refuses that too.
+`contract` says which version of this page you built against. AI With Me today knows version 3. If you pass a version that is newer than the installed AI With Me knows, it refuses your feature and the notice asks the site owner to update AI With Me. If you leave the version out, or pass anything that is not a whole number of 1 or more, it refuses that too.
 
-The contract changes only by adding, so a feature written for version 1 keeps working. Version 2 added `store`.
+The contract changes only by adding, so a feature written for version 1 keeps working. Version 2 added `store`, and version 3 added `stores`.
 
 ## Keeping data
 
@@ -120,6 +121,22 @@ $store = \AIWithMe\Store\Stores::for( 'notes' );
 - **Adding a store.** A plugin can offer another store: on `aiwm_register_store_providers`, call `\AIWithMe\Store\Stores::add_provider( '<your-slug>/<name>', YourProvider::class )`, a class implementing `\AIWithMe\Store\Provider`. A site whose chosen store is later removed gets errors, never another store's data.
 - **Your records are yours.** They are kept under your plugin's basename and your feature id, so another plugin that later uses the same id sees none of them.
 - **A deleted user's records are deleted** with the user, whoever their posts go to. In your `uninstall.php`, call `\AIWithMe\Store\Stores::purge( \AIWithMe\Store\Stores::scope( <your main plugin file>, 'notes' ) )`.
+
+### Named stores
+
+A feature written for contract 3 can keep up to 4 more stores beside its own, each with its own fields. They sit under the same feature: the same switch, the same one line on the sign-in page, and no line of their own.
+
+```php
+'stores' => array(
+	'log' => array( 'fields' => array( 'action' => 'string' ), 'site' => true ),
+),
+// later:
+$log = \AIWithMe\Store\Stores::for( 'notes', 'log' );
+```
+
+- **Names** are lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.
+- **`site => true`** declares records the site owns, not a person. Only there may a record's `owner` be 0, meaning the site; your feature's own store, and a named store without it, refuse owner 0. Such a store always uses the site's own tables, whichever store the administrator chose, and a user's deletion never touches owner 0's records. A deleted user's records in it are still deleted, so keep a person's id in a field instead of the owner when the record must outlive them, and clear that field yourself on a privacy erase.
+- **Uninstall** each one too: `Stores::scope( <your main plugin file>, 'notes', 'log' )`.
 
 ## The tools file
 
@@ -146,10 +163,11 @@ A tool may be destructive: it may delete or overwrite something. Say so in its f
 ## What AI With Me does with your feature
 
 - **Abilities.** Each tool becomes an ability under the category `ai-with-me-<feature id>`. An ability registered any other way is never offered to an AI app.
-- **Switched off first.** A feature from another plugin starts off. A site administrator switches it on under Settings > AI connections, in the Features section, which lists each feature with its label, its sentence and the plugin that supplies it. Off means it is not offered, at once. Switching it back on restores it for connections that had already approved it.
+- **Switched off first.** A feature from another plugin starts off. A site administrator switches it on under AI With Me, in the Features section, which lists each feature with its label, its sentence and the plugin that supplies it. Off means it is not offered, at once. Switching it back on restores it for connections that had already approved it.
 - **Consent.** The sign-in page lists each switched-on feature by its label and sentence, and names your plugin beside an add-on's sentence. A person approves the tools when they connect.
 - **Connecting again.** A new feature or tool is not offered to a connection that was made before it existed. People connect again. The same happens when a tool moves to another feature, when a plugin changes who provides a feature, and when a tool becomes destructive.
 - **Who is acting.** A tool runs as the person who connected, so your permission check sees that person. Write it for the capability the job needs, such as `edit_posts` to read or write posts.
+- **The app's role ceiling.** The person chooses what each app may do (Drafts only, Author, Editor or Administrator), and AI With Me narrows `user_has_cap` to that for the app's requests. So check capabilities with `current_user_can()`, never by reading `$user->roles` or `allcaps`, and never add a `user_has_cap` filter at `PHP_INT_MAX`.
 
 ## Names AI With Me keeps
 
@@ -199,7 +217,7 @@ npx wp-env run cli wp eval 'var_dump( wp_has_ability( "acme/list-notes" ) );'
 
 `bool(true)` means AI With Me accepted your feature and registered the tool. If you see `bool(false)`, look for a notice on the dashboard at the address `wp-env` prints. A refusal names your plugin and says why.
 
-To switch the feature on, open Settings > AI connections and tick it under Features. To do it from the command line in a test, you can write the switch yourself. This uses the option `aiwm_features` and `Features::switch_key()`, which are not part of the public contract and may change:
+To switch the feature on, open AI With Me and tick it under Features. To do it from the command line in a test, you can write the switch yourself. This uses the option `aiwm_features` and `Features::switch_key()`, which are not part of the public contract and may change:
 
 ```
 npx wp-env run cli wp eval 'wp_get_abilities(); update_option( "aiwm_features", array( AIWithMe\Features::switch_key( "notes" ) => true ) );'
