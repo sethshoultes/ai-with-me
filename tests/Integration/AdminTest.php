@@ -370,7 +370,9 @@ class AdminTest extends WP_UnitTestCase {
 		$change = static function ( string $name, array $field ) use ( $all ): array {
 			return array_map( static fn( $e ) => $name === $e['name'] ? array_merge( $e, $field ) : $e, $all );
 		};
-		$link   = '<a href="#connect" class="aiwm-reconnect" data-aiwm-reconnect="claude">Reconnect Claude</a>';
+		// the title names the tools a reconnect would add, by their labels (#174)
+		$link_for = static fn( string $tools ): string => '<a href="#connect" class="aiwm-reconnect" data-aiwm-reconnect="claude" title="It connected before these tools existed: ' . esc_attr( $tools ) . '. Connect it again to add them.">Reconnect Claude</a>';
+		$link     = $link_for( 'Remember a <note>' );
 
 		// Approved while acme/remember was not destructive; it is now.
 		Tokens::create_grant( $client, $this->author, $change( 'acme/remember', array( 'destructive' => false ) ), \AIWithMe\OAuth\Ceiling::highest( $this->author ) );
@@ -382,11 +384,15 @@ class AdminTest extends WP_UnitTestCase {
 
 		// Approved from another provider.
 		Tokens::create_grant( $client, $this->other, $change( 'ai-with-me/site-info', array( 'provider' => 'someone-else' ) ), \AIWithMe\OAuth\Ceiling::highest( $this->other ) );
-		$this->assertStringContainsString( $link, $this->page_as( $this->other ) );
+		$site_info = $link_for( wp_get_ability( 'ai-with-me/site-info' )->get_label() );
+		$this->assertStringContainsString( $site_info, $this->page_as( $this->other ) );
 
 		// The control: a connection whose approvals are all still served has no link.
 		Tokens::create_grant( $client, $this->admin, $all, \AIWithMe\OAuth\Ceiling::highest( $this->admin ) );
-		$this->assertSame( 2, substr_count( $this->page_as( $this->admin ), $link ), 'the admin sees all three; only the first two need it' );
+		$page = $this->page_as( $this->admin );
+		$this->assertSame( 2, substr_count( $page, 'class="aiwm-reconnect"' ), 'the admin sees all three; only the first two need it' );
+		$this->assertSame( 1, substr_count( $page, $link ) );
+		$this->assertSame( 1, substr_count( $page, $site_info ) );
 
 		// A switched-off feature is not offered by reconnecting, so it never asks.
 		$this->switch_feature( 'notes', false );
@@ -492,9 +498,12 @@ class AdminTest extends WP_UnitTestCase {
 		$p->setAccessible( true );
 		$was = $p->getValue();
 		try {
+			// the default store, in one plain line under the feature's own name (#169)
+			$this->assertStringContainsString( '<strong>Notes</strong>: notes are kept in this site&#039;s database, until another store is chosen for them.</p>', $this->menu_page( $this->admin ) );
+			$this->assertStringContainsString( 'A store add-on changes this only once it is chosen for a feature on its own page: Note storage in this menu for posts, or Settings, AI With Me: GitHub.', $this->menu_page( $this->admin ), 'where a store is chosen (#174)' );
 			$p->setValue( null, $was + array( 'real-addon/store' => Aiwm_Other_Memory_Store::class ) );
 			update_option( Stores::OPTION, array( $key => 'real-addon/store' ) );
-			$this->assertStringContainsString( 'Notes are saved in: real-addon/store', $this->menu_page( $this->admin ) );
+			$this->assertStringContainsString( 'notes are kept in real-addon/store.', $this->menu_page( $this->admin ) );
 			update_option( Stores::OPTION, array( $key => 'gone-addon/store' ) );
 			$page = $this->menu_page( $this->admin );
 			$this->assertStringContainsString( 'not available right now', $page );
@@ -579,7 +588,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<h1>AI With Me</h1>', $page );
 		$this->assertStringContainsString( 'Your AI apps remember you and work on this site.', $page );
 		$this->assertStringContainsString( 'href="#more"', $page );
-		$this->assertStringContainsString( 'Pick your app. No email, no new user.', $page );
+		$this->assertStringContainsString( 'Pick your app. It connects as you, with no sign-up and no new user.', $page );
 		foreach ( Steps::apps() as $slug => $app ) {
 			$this->assertMatchesRegularExpression( '#<button type="button" role="tab"[^>]*data-aiwm-pick="' . $slug . '"[^>]*>' . preg_quote( esc_html( $app['name'] ), '#' ) . '</button>#', $page );
 			foreach ( $app['steps'] as $step ) {
@@ -593,7 +602,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '#<button type="button" class="aiwm-primary" data-aiwm-copy="[^"]+" data-aiwm-copied="Copied">Copy</button>#', $page );
 		$this->assertSame( count( Steps::apps() ), substr_count( $page, '<svg width="160" height="160"' ) );
 		$this->assertStringContainsString( 'aria-label="QR code that opens this connection on your phone"', $page );
-		$this->assertStringContainsString( 'On your phone? Scan to open the steps for Muse, Claude, ChatGPT, Grok, Gemini, Claude Code, and Codex, or any other app, with the address ready to copy. Claude, ChatGPT, Gemini and Grok add connectors on the web first, then they work on the phone.', $page, 'the caption names every app' );
+		$this->assertStringContainsString( 'On your phone? Scan to open the steps for ChatGPT, Claude, Claude Code, Codex, Gemini, Grok, and Muse, or any other app, with the address ready to copy.<details class="aiwm-learn"><summary>Learn more</summary><p>ChatGPT, Claude, Gemini and Grok add connectors on the web first, then they work on the phone.</p></details>', $page, 'the caption names every app' );
 		$this->assertSame( 1, $slot->get_call_count(), 'the roles slot is there, once' );
 		$this->assertSame( 2, substr_count( $page, 'class="aiwm-app-row"' ) );
 		foreach ( Connections::rows( $this->author ) as $row ) {
@@ -647,7 +656,7 @@ class AdminTest extends WP_UnitTestCase {
 	/** Memory counts the notes in the site's own tables; a store it cannot count shows no number, never 0. */
 	public function test_memory_shows_a_real_count_or_no_number(): void {
 		$this->grant( $this->author );
-		$unknown = 'Notes your AI apps saved are kept on this site. Every connected app can read and add to them.';
+		$unknown = '<p>Notes your AI apps saved are kept on this site.</p><details class="aiwm-learn"><summary>Learn more</summary><p>Apps given memory when they connected can read and add to them. The Memory add-on adds Site memory to this menu, for notes your team approves, and Note storage sets where all notes are kept.</p></details>';
 		$this->assertStringContainsString( $unknown, $this->menu_page( $this->author ), 'no feature keeps notes' );
 		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'store' => array( 'topics' => 'list' ) ) ) ), implode( ' ', $this->new_problems() ) );
 		$this->switch_feature( 'notes', true );
@@ -656,7 +665,7 @@ class AdminTest extends WP_UnitTestCase {
 		foreach ( array( 'one', 'two' ) as $body ) {
 			$this->assertTrue( Stores::for( 'notes' )->put( new AIWithMe\Store\Record( wp_generate_uuid4(), $this->author, array( 'topics' => array() ), $body, $now, $now ) ) );
 		}
-		$this->assertStringContainsString( '2 notes your AI apps saved, kept on this site. Every connected app can read and add to them.', $this->menu_page( $this->author ) );
+		$this->assertStringContainsString( '<p>2 notes your AI apps saved, kept on this site.</p><details class="aiwm-learn"><summary>Learn more</summary><p>Apps given memory when they connected can read and add to them. The Memory add-on adds Site memory to this menu, for notes your team approves, and Note storage sets where all notes are kept.</p></details>', $this->menu_page( $this->author ) );
 		$this->grant( $this->other );
 		$this->assertTrue( Stores::for( 'notes' )->put( new AIWithMe\Store\Record( wp_generate_uuid4(), $this->other, array( 'topics' => array() ), 'theirs', $now, $now ) ) );
 		$this->assertStringContainsString( '1 note your AI apps saved', $this->menu_page( $this->other ), 'only their own' );
@@ -685,7 +694,7 @@ class AdminTest extends WP_UnitTestCase {
 		$put( $this->author, 'older <b>note</b>', array( 'garden' ), '2026-01-02 10:00:00' );
 		$put( $this->author, 'newest note', array( 'cats', 'dogs' ), '2026-03-04 10:00:00' );
 		$put( $this->author, 'no topics', array(), '2026-02-03 10:00:00' );
-		$put( $this->other, 'someone else', array(), '2026-04-05 10:00:00' );
+		$put( $this->other, 'the other user note', array(), '2026-04-05 10:00:00' );
 		$page = $this->menu_page( $this->author );
 		$this->assertStringNotContainsString( $empty, $page );
 		$date = static fn( string $gmt ) => wp_date( (string) get_option( 'date_format' ), (int) strtotime( $gmt . ' UTC' ) );
@@ -696,7 +705,7 @@ class AdminTest extends WP_UnitTestCase {
 			$page,
 			'newest first, escaped'
 		);
-		$this->assertStringNotContainsString( 'someone else', $page, 'only the viewer\'s own' );
+		$this->assertStringNotContainsString( 'the other user note', $page, 'only the viewer\'s own' );
 		$this->assertStringNotContainsString( 'Showing your newest', $page );
 		$this->assertStringContainsString( 'href="#aiwm-notes">See notes</a>', $page );
 
@@ -737,19 +746,36 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertNotSame( $old, $new );
 	}
 
+	/** The Connect card says to check the Allow screen is signed in as the viewer, and answers a phone app's Client ID ask. */
+	public function test_the_connect_card_says_who_it_connects_as(): void {
+		$this->grant( $this->author, 'Muse' );
+		$this->grant( $this->admin, 'Muse' );
+		$line   = '<details class="aiwm-learn aiwm-connecting-as"><summary>Learn more</summary><p>This is your site&#039;s MCP address, the standard way AI apps reach a site. When the Allow screen (this site&#039;s own approval page) opens, check it says Signed in as <strong>%s</strong>. If a phone app asks for a Client ID, close that screen and connect from your computer.</p></details>';
+		$author = get_userdata( $this->author )->display_name;
+		$admin  = get_userdata( $this->admin )->display_name;
+		$this->assertNotSame( $author, $admin );
+		$this->assertStringContainsString( sprintf( $line, esc_html( $author ) ), $this->menu_page( $this->author ) );
+		// The other direction: an administrator, whose page lists the author's row too, is told to check for themself.
+		$page = $this->menu_page( $this->admin );
+		$this->assertStringContainsString( sprintf( $line, esc_html( $admin ) ), $page );
+		$this->assertStringNotContainsString( sprintf( $line, esc_html( $author ) ), $page );
+	}
+
 	/** The Your AI apps intro defines May do, and says why publishing can be off whatever it may do, once, while publishing is on. */
 	public function test_the_apps_intro_defines_may_do_and_why_publishing_is_off(): void {
 		$this->grant( $this->author, 'Muse' );
 		$this->grant( $this->author, 'Claude' );
 		$may     = 'May do: the most this app can do on your site. It saves as soon as you pick.';
-		$publish = 'Publishing is off for an app until you press Let it publish, whatever it may do.';
+		$more    = 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app&#039;s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.';
+		$publish = 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish next to the app. No Let it publish? The app acts as someone else, and only they see it. Can&#039;t publish yet means its May do doesn&#039;t include publishing, or its switch is off.';
 		$this->switch_feature( 'publish', true );
 		$page = $this->menu_page( $this->author );
-		$this->assertStringContainsString( '<section id="aiwm-apps" class="aiwm-card aiwm-apps" aria-labelledby="aiwm-apps-h"><div class="aiwm-title"><h2 id="aiwm-apps-h">Your AI apps</h2><p>' . $may . ' ' . $publish . '</p></div>', $page );
+		$this->assertStringContainsString( '<section id="aiwm-apps" class="aiwm-card aiwm-apps" aria-labelledby="aiwm-apps-h"><div class="aiwm-title"><h2 id="aiwm-apps-h">Your AI apps</h2><p>' . $may . '</p><details class="aiwm-learn"><summary>Learn more</summary><p>' . $more . ' ' . $publish . '</p></details></div>', $page, 'one line, the rest behind Learn more (#175 designer)' );
 		$this->assertSame( 1, substr_count( $page, $may ), 'once, not per row' );
+		$this->assertSame( 2, substr_count( $this->menu_page( $this->admin ), 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish next to the app.' ), 'one story: the intro and Features say it in the same words' );
 		$this->switch_feature( 'publish', false );
 		$page = $this->menu_page( $this->author );
-		$this->assertStringContainsString( '<p>' . $may . '</p>', $page );
+		$this->assertStringContainsString( '<p>' . $may . '</p><details class="aiwm-learn"><summary>Learn more</summary><p>' . $more . '</p></details>', $page );
 		$this->assertStringNotContainsString( $publish, $page, 'publishing off site-wide: no Let it publish to press' );
 	}
 
@@ -757,7 +783,7 @@ class AdminTest extends WP_UnitTestCase {
 	public function test_addons_say_installed_or_not(): void {
 		$this->grant( $this->admin );
 		$page = $this->menu_page( $this->admin );
-		foreach ( array( 'Memory', 'Note storage', 'Browser sign-in' ) as $name ) {
+		foreach ( array( 'Memory', 'Note storage', 'Agent sign-in' ) as $name ) {
 			$this->assertStringContainsString( '<li>' . $name . ' <span class="aiwm-muted">Not installed</span></li>', $page );
 		}
 		update_option( 'active_plugins', array( 'ai-with-me-memory/ai-with-me-memory.php', 'ai-with-me-store-posts/ai-with-me-store-posts.php' ) );
@@ -765,7 +791,7 @@ class AdminTest extends WP_UnitTestCase {
 		$page = $this->menu_page( $this->admin );
 		$this->assertStringContainsString( '<li><a href="#aiwm-notes">Memory</a> <span class="aiwm-muted">Installed</span></li>', $page );
 		$this->assertStringContainsString( '<li><a href="' . esc_url( admin_url( 'admin.php?page=' . Menu::STORE_POSTS ) ) . '">Note storage</a> <span class="aiwm-muted">Installed</span></li>', $page );
-		$this->assertStringContainsString( '<li>Browser sign-in <span class="aiwm-muted">Not installed</span></li>', $page, 'the control: one still not installed' );
+		$this->assertStringContainsString( '<li>Agent sign-in <span class="aiwm-muted">Not installed</span></li>', $page, 'the control: one still not installed' );
 		$this->assertStringContainsString( '<li>Note storage <span class="aiwm-muted">Installed</span></li>', $this->menu_page( $this->author ), 'installed, but not a page an author may open' );
 	}
 
@@ -773,8 +799,8 @@ class AdminTest extends WP_UnitTestCase {
 	public function test_the_publishing_switch_links_to_the_rows(): void {
 		$this->grant( $this->admin );
 		$page = $this->menu_page( $this->admin );
-		$this->assertMatchesRegularExpression( '#name="aiwm_features\[publish\]"[^<]*>[^<]*</label> +<a href="\#aiwm-apps">Set what each app may do</a></td>#', $page );
-		$this->assertSame( 1, substr_count( $page, 'Set what each app may do' ), 'on the Publishing row only' );
+		$this->assertMatchesRegularExpression( '#name="aiwm_features\[publish\]"[^<]*>[^<]*</label> +<a href="\#aiwm-apps">See whether each app can publish</a></td>#', $page );
+		$this->assertSame( 1, substr_count( $page, 'See whether each app can publish' ), 'on the Publishing row only' );
 		$this->assertStringContainsString( 'id="aiwm-apps"', $page );
 		$this->assertStringNotContainsString( 'under AI With Me', $page );
 	}
@@ -785,16 +811,16 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Bring your AI to your site.', $page );
 		$this->assertStringContainsString( 'Three steps. About a minute.', $page );
 		$this->assertSame( 4, substr_count( $page, 'role="tab"' ) );
-		foreach ( array( 'Muse', 'Claude', 'ChatGPT', 'Other' ) as $name ) {
+		foreach ( array( 'ChatGPT', 'Claude', 'Muse', 'Other' ) as $name ) {
 			$this->assertMatchesRegularExpression( '#role="tab"[^>]*>' . $name . '</button>#', $page );
 		}
-		$this->assertStringContainsString( 'Paste this in <span data-aiwm-name>Muse</span>, then come back here', $page );
+		$this->assertStringContainsString( 'Paste this in <span data-aiwm-name>ChatGPT</span>, then come back here', $page );
 		$this->assertStringContainsString( 'Connectors, then Add custom connector.', $page );
 		$this->assertStringContainsString( '>Copy address</button>', $page );
 		$this->assertStringContainsString( 'data-aiwm-toggle="aiwm-first-qr">Scan the code</button>', $page );
 		$this->assertStringContainsString( '<h2>Allow it</h2><p class="aiwm-muted">You&#039;ll see an Allow screen. Choose what', $page );
 		$this->assertStringNotContainsString( 'Tap Allow', $page );
-		$this->assertStringContainsString( 'Waiting for <span data-aiwm-name>Muse</span>… this page moves on by itself when it connects.', $page );
+		$this->assertStringContainsString( 'Waiting for <span data-aiwm-name>ChatGPT</span>… this page moves on by itself when it connects.', $page );
 		$this->assertStringContainsString( 'data-aiwm-nonce="' . wp_create_nonce( 'aiwm_connected' ) . '"', $page );
 		$this->assertStringContainsString( '<section id="more"', $page );
 		$this->assertStringNotContainsString( 'Your AI apps remember you', $page );
@@ -855,7 +881,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertNull( $apps['codex']['hint'], 'a terminal app: not on the first run' );
 		$this->assertSame( 'In a terminal, run: <code>codex mcp add ai-with-me --url ' . esc_html( Server::url() ) . '</code>', Steps::step( $apps['codex']['steps'][0] ) );
 		$this->assertSame( 'a &lt;b&gt; <code>&lt;i&gt;</code>', Steps::step( 'a <b> `<i>`' ), 'escaped before the code span' );
-		$this->assertSame( "Meta's AI app.", $apps['muse']['note'] );
+		$this->assertArrayNotHasKey( 'note', $apps['muse'], 'Muse is not Meta\'s: its tab names no maker (#153)' );
 		$this->assertSame( "Anthropic's coding tool, in a terminal.", $apps['claude-code']['note'] );
 		$this->assertSame( "OpenAI's coding tool, in a terminal.", $apps['codex']['note'] );
 		foreach ( $apps as $slug => $app ) {
@@ -878,6 +904,26 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="gemini" hidden>Web only; then it works in the Gemini phone app.</p>', $this->menu_page( $this->author ) );
 	}
 
+	/** The apps read A to Z by name, Other last, and the first is the one chosen on both pages. */
+	public function test_apps_are_a_to_z_and_the_first_is_chosen(): void {
+		$names = array_column( Steps::apps(), 'name' );
+		$this->assertSame( array( 'ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini', 'Grok', 'Muse', 'Other' ), $names );
+		$named = array_slice( $names, 0, -1 );
+		$sorted = $named;
+		usort( $sorted, 'strcasecmp' );
+		$this->assertSame( $sorted, $named, 'A to Z, ignoring case' );
+		$first_run = $this->menu_page( $this->author );
+		$this->assertMatchesRegularExpression( '#<div role="tablist"[^>]*><button type="button" role="tab" class="aiwm-pill" aria-selected="true" data-aiwm-pick="chatgpt"#', $first_run );
+		$this->assertStringContainsString( '<p class="aiwm-muted" data-app="chatgpt">', $first_run );
+		$this->assertStringContainsString( '<p class="aiwm-muted" data-app="muse" hidden>', $first_run );
+		$this->grant( $this->author );
+		$card = $this->menu_page( $this->author );
+		$this->assertMatchesRegularExpression( '#<div role="tablist"[^>]*><button type="button" role="tab" class="aiwm-pill" aria-selected="true" data-aiwm-pick="chatgpt"#', $card );
+		$this->assertSame( 1, preg_match_all( '#<ol class="aiwm-steps" data-app="([a-z-]+)">#', $card, $open ) );
+		$this->assertSame( array( 'chatgpt' ), $open[1], 'the chosen pill\'s steps are the ones showing' );
+		$this->assertStringContainsString( '<ol class="aiwm-steps" data-app="muse" hidden>', $card );
+	}
+
 	public function test_steps_page_renders_each_app_with_nothing_private(): void {
 		$this->grant( $this->admin );
 		wp_set_current_user( $this->admin );
@@ -889,7 +935,7 @@ class AdminTest extends WP_UnitTestCase {
 			preg_match_all( '#<a class="aiwm-pill" href="[^"]+" data-aiwm-pick="([a-z-]+)"[^>]*aria-current="page"#', $body, $current );
 			return array( $open[1], $current[1] );
 		};
-		$this->assertSame( array( 'muse', 'claude', 'chatgpt', 'grok', 'gemini', 'claude-code', 'codex', 'other' ), array_keys( $apps ) );
+		$this->assertSame( array( 'chatgpt', 'claude', 'claude-code', 'codex', 'gemini', 'grok', 'muse', 'other' ), array_keys( $apps ) );
 		foreach ( $apps as $slug => $app ) {
 			$url = Steps::url( $slug );
 			$this->assertSame( home_url( '/?aiwm_steps=1&app=' . $slug ), $url );
@@ -984,8 +1030,9 @@ class AdminTest extends WP_UnitTestCase {
 			$this->grant( $this->admin );
 			$page = $this->menu_page( $this->admin );
 			$url  = esc_url( admin_url( 'options-general.php?page=' . Menu::AGENT_LOGIN ) );
-			$this->assertStringContainsString( '<a class="aiwm-more-row" href="' . $url . '">Browser sign-in<span>For an AI that opens your site in its own browser.</span></a>', $page );
-			$this->assertStringContainsString( '<li><a href="' . $url . '">Browser sign-in</a> <span class="aiwm-muted">Installed</span></li>', $page, 'listed under Add-ons as installed, by its registered page' );
+			$this->assertStringContainsString( '<a class="aiwm-more-row" href="' . $url . '">Agent sign-in<span>For an AI that opens your site in its own browser, instead of connecting as an app.</span></a>', $page );
+			$this->assertStringContainsString( '<li><a href="' . $url . '">Agent sign-in</a> <span class="aiwm-muted">Installed</span></li>', $page, 'listed under Add-ons as installed, by its registered page' );
+			$this->assertStringNotContainsString( 'Browser sign-in', $page, 'one name for the sign-in add-on: the add-on calls itself Agent sign-in' );
 			$this->assertStringNotContainsString( 'some-other-plugin', $page );
 			$this->assertStringNotContainsString( 'class="aiwm-more-row"', $this->menu_page( $this->author ), 'not for someone who cannot open it' );
 		} finally {
@@ -1012,11 +1059,12 @@ class AdminTest extends WP_UnitTestCase {
 		} finally {
 			$submenu = $saved; // phpcs:ignore WordPress.WP.GlobalVariablesOverride
 		}
-		$this->assertMatchesRegularExpression( '#<summary>Add-ons</summary>.*<a class="aiwm-more-row" href="' . preg_quote( esc_url( admin_url( 'admin.php?page=' . Menu::AGENT_LOGIN ) ), '#' ) . '">Browser sign-in<span>[^<]+</span></a><details id="aiwm-undo">.*<summary>Features</summary>#s', $page );
+		$this->assertMatchesRegularExpression( '#<summary>Add-ons</summary>.*<a class="aiwm-more-row" href="' . preg_quote( esc_url( admin_url( 'admin.php?page=' . Menu::AGENT_LOGIN ) ), '#' ) . '">Agent sign-in<span>[^<]+</span></a><details id="aiwm-undo">.*<summary>Features</summary>#s', $page );
 		$this->assertStringContainsString( '<a href="' . esc_url( admin_url( 'admin.php?page=' . Menu::STORE_POSTS ) ) . '">Note storage</a></p></details>', $page );
 		$this->assertStringContainsString( 'href="#aiwm-notes">See notes</a>', $page, 'the core list, even with a Memory page' );
 		$this->assertStringContainsString( 'https://ai-with-me.com/add-ons/', $page );
 		$this->assertStringContainsString( 'Nothing an AI app published is listed yet.', $page );
+		$this->assertStringContainsString( '<summary>Undo what an AI published</summary><p>Posts an app published itself. A post made from a team note in Site memory is listed there instead.</p>', $page, 'it says what it lists, records or none (#174)' );
 	}
 
 	public function test_health_tests_are_registered(): void {
@@ -1105,6 +1153,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( esc_html( 'location ~ /.well-known { auth_basic off; allow all; }' ), $result['description'] );
 		$this->assertStringContainsString( esc_html( 'location ^~ /.well-known/acme-challenge/ { auth_basic off; allow all; }' ), $result['description'] );
 		$this->assertStringContainsString( 'nginx -t', $result['description'] );
+		$this->assertStringContainsString( '/.well-known/ai-catalog.json', $result['description'], 'the catalog needs the same /.well-known/ route' );
 		$this->assertStringNotContainsString( "\u{2014}", $result['description'], 'no em dash' );
 		$fake = new WP_Error( 'http_request_failed', 'timeout' );
 		$this->assertSame( 'recommended', $run( 'aiwm_discovery' )['status'] );

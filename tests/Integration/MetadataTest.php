@@ -189,6 +189,62 @@ class MetadataTest extends WP_UnitTestCase {
 		$this->assertNull( Metadata::root_reply( '/.well-known/security.txt' ) );
 	}
 
+	/** The AI Catalog (SEP-2127): one entry, the card inline, its address the protected resource itself; public headers. */
+	public function test_ai_catalog_names_the_resource_and_only_fixed_facts(): void {
+		update_option( 'blogname', 'Garden & Notes' );
+		update_option( 'blogdescription', 'A tagline that must not appear' );
+		$reply = Metadata::root_reply( '/.well-known/ai-catalog.json' );
+		$this->assertNotNull( $reply );
+		$this->assertSame( 200, $reply->status );
+		$this->assertSame( 'application/ai-catalog+json', $reply->headers['Content-Type'] );
+		$this->assertSame( 'public, max-age=300', $reply->headers['Cache-Control'] );
+		$this->assertSame( '*', $reply->headers['Access-Control-Allow-Origin'] );
+		$doc = json_decode( $reply->body, true );
+		$this->assertSame( '1.0', $doc['specVersion'] );
+		$this->assertCount( 1, $doc['entries'] );
+		$entry = $doc['entries'][0];
+		$this->assertSame( 'urn:air:example.org:mcp:ai-with-me', $entry['identifier'] );
+		$this->assertSame( 'application/mcp-server-card+json', $entry['type'] );
+		$card = $entry['data'];
+		$this->assertSame( 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json', $card['$schema'] );
+		$this->assertSame( 'com.ai-with-me/memory', $card['name'] );
+		$this->assertSame( 'Garden & Notes', $card['title'] );
+		$this->assertSame( 'Notes your AI apps saved on this site, through AI With Me.', $card['description'] );
+		$this->assertSame( Plugin::VERSION, $card['version'] );
+		$this->assertSame( 'http://example.org/', $card['websiteUrl'] );
+		$this->assertSame( array( array( 'type' => 'streamable-http', 'url' => Metadata::protected_resource()['resource'] ) ), $card['remotes'] );
+		$this->assertStringNotContainsString( 'tagline', $reply->body );
+		// The other direction: the title follows the site title, the description does not follow the tagline.
+		update_option( 'blogname', '' );
+		update_option( 'blogdescription', 'Another tagline' );
+		$card = json_decode( Metadata::root_reply( '/.well-known/ai-catalog.json' )->body, true )['entries'][0]['data'];
+		$this->assertSame( 'AI With Me', $card['title'], 'the schema wants a title of 1 to 100 characters' );
+		$this->assertSame( 'Notes your AI apps saved on this site, through AI With Me.', $card['description'] );
+		// Markup in the site title is decoded and then stripped, so the card's title is plain text.
+		update_option( 'blogname', 'Notes <b>bold</b> <script>alert(1)</script>here' );
+		$card = json_decode( Metadata::root_reply( '/.well-known/ai-catalog.json' )->body, true )['entries'][0]['data'];
+		$this->assertStringNotContainsString( '<', $card['title'] );
+		$this->assertStringNotContainsString( '&lt;', $card['title'] );
+		$this->assertStringNotContainsString( 'alert', $card['title'] );
+		$this->assertStringContainsString( 'bold', $card['title'] );
+		update_option( 'blogname', str_repeat( 'é', 140 ) );
+		$card = json_decode( Metadata::root_reply( '/.well-known/ai-catalog.json' )->body, true )['entries'][0]['data'];
+		$this->assertSame( 100, mb_strlen( $card['title'] ) );
+	}
+
+	/** A subdirectory install serves its catalog under its own path, naming its own resource; outside it, nothing. */
+	public function test_ai_catalog_follows_the_home_path(): void {
+		$this->home = 'http://example.org/blog';
+		$this->assertNull( Metadata::root_reply( '/.well-known/ai-catalog.json' ) );
+		$this->assertNull( Metadata::root_reply( '/blogx/.well-known/ai-catalog.json' ) );
+		$reply = Metadata::root_reply( '/blog/.well-known/ai-catalog.json' );
+		$this->assertNotNull( $reply );
+		$card = json_decode( $reply->body, true )['entries'][0]['data'];
+		$this->assertSame( 'http://example.org/blog/wp-json/ai-with-me/v1/mcp', $card['remotes'][0]['url'] );
+		$this->assertSame( Metadata::resource_url(), $card['remotes'][0]['url'] );
+		$this->assertNull( Metadata::root_reply( '/blog/.well-known/ai-catalog.json', 'POST' ) );
+	}
+
 	public function test_root_documents_answer_get_and_head_only(): void {
 		$path = '/.well-known/oauth-authorization-server/wp-json/ai-with-me/v1';
 		$this->assertNotNull( Metadata::root_reply( $path, 'GET' ) );

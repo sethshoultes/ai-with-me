@@ -26,8 +26,7 @@ final class Server {
 	}
 
 	/**
-	 * On mcp_adapter_init, which runs once per request: builds the server with the tools this request's token is
-	 * served. No live token means no tools, never all of them.
+	 * On mcp_adapter_init, once a request: the site's only MCP server (the adapter's default is off), with the token's tools or none.
 	 */
 	public static function create( \WP\MCP\Core\McpAdapter $adapter ): void {
 		require_once __DIR__ . '/QuietErrorHandler.php';

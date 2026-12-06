@@ -121,7 +121,7 @@ final class Health {
 			__( 'AI apps cannot find how to sign in', 'ai-with-me' ),
 			sprintf(
 				/* translators: %s: the discovery address. */
-				esc_html__( 'AI apps look for this site\'s sign-in details at %s, and it did not answer with them. Choose a permalink structure other than Plain in Settings, Permalinks, or let requests to /.well-known/ reach WordPress in your web server\'s settings.', 'ai-with-me' ),
+				esc_html__( 'AI apps look for this site\'s sign-in details at %s, and it did not answer with them. Choose a permalink structure other than Plain in Settings, Permalinks, or let requests to /.well-known/ reach WordPress in your web server\'s settings. The same setting lets AI apps find this site from its address alone, at /.well-known/ai-catalog.json.', 'ai-with-me' ),
 				'<code>' . esc_html( $url ) . '</code>'
 			) . ' ' . sprintf(
 				/* translators: 1: CloudPanel's default nginx block, 2: the block to replace it with. */
