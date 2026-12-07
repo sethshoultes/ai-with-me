@@ -49,7 +49,7 @@ final class Features {
 	public const OPTION = Plugin::PREFIX . 'features';
 
 	/** Feature ids reserved for core's default features. */
-	public const RESERVED_IDS = array( 'read', 'drafts', 'images', 'terms', 'publish' );
+	public const RESERVED_IDS = array( 'read', 'drafts', 'images', 'terms', 'publish', 'settings' );
 
 	/** Core's name as notices show it. Core-ness is decided by plugin basename, never by a name. */
 	private const CORE_NAME = 'AI With Me';
@@ -435,7 +435,8 @@ final class Features {
 		wp_get_abilities(); // The first touch of the registry runs fire() and registers every feature's abilities.
 		$out = array();
 		foreach ( self::$features as $id => $f ) {
-			if ( ! self::is_on( $id ) ) {
+			// Never offered at connect (#177): an app gets settings only from its row, later, by its own person.
+			if ( ! self::is_on( $id ) || 'settings' === $id ) {
 				continue;
 			}
 			$f['tools'] = array_filter( $f['tools'], static fn( $name ) => self::is_ours( $name ), ARRAY_FILTER_USE_KEY );
@@ -502,12 +503,21 @@ final class Features {
 		return array_keys( self::$features['publish']['tools'] ?? array() );
 	}
 
+	/** The settings feature's tool names (#177), only those still core's own. */
+	public static function settings_tools(): array {
+		wp_get_abilities(); // As in listed().
+		return array_values( array_filter( array_keys( self::$features['settings']['tools'] ?? array() ), static fn( $name ) => self::is_ours( $name ) ) );
+	}
+
 	/**
 	 * What a grant is served: $names (from served_names()) without the publish tools while its publish_on gate is
-	 * unset (set by a May do that may publish). The one filter for serving and for the connections screen.
+	 * unset (set by a May do that may publish), plus the settings tools while $settings holds (Settings::served()):
+	 * those are never approved at connect, so served_names() never has them. The one filter for serving and for the
+	 * connections screen.
 	 */
-	public static function for_grant( array $names, ?string $publish_on ): array {
-		return null === $publish_on ? array_values( array_diff( $names, self::publish_tools() ) ) : $names;
+	public static function for_grant( array $names, ?string $publish_on, bool $settings = false ): array {
+		$names = null === $publish_on ? array_values( array_diff( $names, self::publish_tools() ) ) : $names;
+		return $settings ? array_values( array_unique( array_merge( $names, self::settings_tools() ) ) ) : $names;
 	}
 
 	/** On admin_notices: every refused feature, for those who manage plugins. */

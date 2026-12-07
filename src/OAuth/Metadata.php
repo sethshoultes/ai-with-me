@@ -103,6 +103,16 @@ final class Metadata {
 			$doc = self::openid_configuration();
 		} elseif ( '/.well-known/oauth-protected-resource' . $resource === $path ) {
 			$doc = self::protected_resource();
+		} elseif ( '/.well-known/poppy.json' === $path ) {
+			return new Reply(
+				200,
+				array(
+					'Content-Type'                => 'application/json; charset=utf-8',
+					'Cache-Control'               => 'public, max-age=300',
+					'Access-Control-Allow-Origin' => '*',
+				),
+				(string) wp_json_encode( self::poppy(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE )
+			);
 		} elseif ( '/.well-known/ai-catalog.json' === $path ) {
 			return new Reply(
 				200,
@@ -119,13 +129,40 @@ final class Metadata {
 		return new Reply( 200, array( 'Content-Type' => 'application/json; charset=utf-8' ), (string) wp_json_encode( $doc, JSON_UNESCAPED_SLASHES ) );
 	}
 
+	/** Poppy's one line on the MCP api. */
+	public const POPPY_DESCRIPTION = 'Connect your AI app to this WordPress site through AI With Me. Sign in with your own login, then allow what the app may do.';
+
+	/** The site title as plain text, 1 to 100 characters: decoded, then stripped; "AI With Me" when it is empty. */
+	private static function site_title(): string {
+		$title = mb_substr( wp_strip_all_tags( wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ), 0, 100 );
+		return '' === $title ? 'AI With Me' : $title;
+	}
+
+	/** Poppy, the Personal Agent Protocol 1.0: Muse's phone app reads it before any OAuth discovery. */
+	public static function poppy(): array {
+		return array(
+			'protocol_version' => '1.0',
+			'organization'     => array(
+				'name'   => self::site_title(),
+				'domain' => strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ),
+			),
+			'apis'             => array(
+				array(
+					'type'        => 'mcp',
+					'url'         => self::resource_url(),
+					'description' => self::POPPY_DESCRIPTION,
+				),
+			),
+		);
+	}
+
+	public const SITE_PROOF = '/^aiwm-site-[A-Za-z0-9_-]{43}\z/'; // The cloud's site proof: "aiwm-site-" + 43 base64url; \z, since $ allows a trailing newline.
 	/** The AI Catalog (SEP-2127), this site's Server Card inline; its URL is the resource. Public, so any origin may read it. */
 	public static function catalog(): array {
-		$title = mb_substr( wp_strip_all_tags( wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ), 0, 100 ); // Decoded, then stripped: plain text, 1 to 100 characters.
-		$card  = array(
+		$card = array(
 			'$schema'     => 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
 			'name'        => 'com.ai-with-me/memory',
-			'title'       => '' === $title ? 'AI With Me' : $title,
+			'title'       => self::site_title(),
 			'description' => 'Notes your AI apps saved on this site, through AI With Me.',
 			'version'     => Plugin::VERSION,
 			'websiteUrl'  => home_url( '/' ),
@@ -136,6 +173,9 @@ final class Metadata {
 				),
 			),
 		);
+		// The cloud's site proof, from aiwm_site_proof while the site joins an account: added only in the cloud's exact form.
+		$proof = apply_filters( 'aiwm_site_proof', null );
+		$card += is_string( $proof ) && 1 === preg_match( self::SITE_PROOF, $proof ) ? array( 'x-ai-with-me-site' => $proof ) : array();
 		return array(
 			'specVersion' => '1.0',
 			'entries'     => array(

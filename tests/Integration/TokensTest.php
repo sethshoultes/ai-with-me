@@ -371,9 +371,90 @@ class TokensTest extends WP_UnitTestCase {
 		}
 	}
 
+	/**
+	 * replace() and purge() read the expiry in PHP and match rows by exact name, with no SUBSTRING_INDEX or REGEXP, which
+	 * SQLite WordPress lacks (#162). Each query they send is checked for both.
+	 */
+	public function test_one_time_replace_and_purge_need_no_mysql_only_functions(): void {
+		global $wpdb;
+		$sent  = array();
+		$watch = function ( string $q ) use ( &$sent ): string {
+			$sent[] = $q;
+			return $q;
+		};
+		add_filter( 'query', $watch );
+		// an expired row of put()'s shape, written straight in: put() itself purges its kind's expired rows first
+		$expired = fn( string $kind, string $secret ) => $wpdb->insert(
+			$wpdb->options,
+			array(
+				'option_name'  => Plugin::PREFIX . $kind . '_' . hash( 'sha256', $secret ) . '_' . ( time() - 5 ),
+				'option_value' => '{"grant_id":""}',
+				'autoload'     => 'off',
+			)
+		); // phpcs:ignore WordPress.DB
+		$row     = fn( string $kind, string $secret ): ?string => $wpdb->get_var( $wpdb->prepare( 'SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( Plugin::PREFIX . $kind . '_' . hash( 'sha256', $secret ) . '_' ) . '%' ) ); // phpcs:ignore WordPress.DB
+
+		// replace(): a live row gets the new data and keeps its name (so its expiry); an expired or missing one is false.
+		OneTime::put( 'code_spent', 'live', array( 'grant_id' => '' ), 60 );
+		$name = $row( 'code_spent', 'live' );
+		$this->assertTrue( OneTime::replace( 'code_spent', 'live', array( 'grant_id' => 'g1' ) ) );
+		$this->assertSame( array( 'grant_id' => 'g1' ), OneTime::read( 'code_spent', 'live' ) );
+		$this->assertSame( $name, $row( 'code_spent', 'live' ), 'the expiry is kept' );
+		$expired( 'code_spent', 'old' );
+		$this->assertFalse( OneTime::replace( 'code_spent', 'old', array( 'grant_id' => 'g2' ) ), 'an expired row is not replaced' );
+		$this->assertFalse( OneTime::replace( 'code_spent', 'never', array( 'grant_id' => 'g3' ) ), 'a missing row is false' );
+
+		// purge(): only this kind's expired rows of exactly put()'s shape; a live row, another kind, and a look-alike stay.
+		$expired( 'code_spent', 'old2' );
+		$expired( 'code', 'old-other-kind' );
+		$wpdb->insert(
+			$wpdb->options,
+			array(
+				'option_name'  => Plugin::PREFIX . 'code_spent_notahash_' . ( time() - 5 ),
+				'option_value' => '{}',
+				'autoload'     => 'off',
+			)
+		); // phpcs:ignore WordPress.DB
+		$this->assertSame( 2, OneTime::purge( 'code_spent' ), 'the two expired code_spent rows' );
+		$this->assertNotNull( $row( 'code_spent', 'live' ) );
+		$this->assertNull( $row( 'code_spent', 'old' ) );
+		$this->assertNotNull( $row( 'code', 'old-other-kind' ), 'another kind is not purged' );
+		$this->assertSame( '1', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE option_name LIKE %s', $wpdb->options, '%notahash%' ) ), 'a look-alike name is not purged' ); // phpcs:ignore WordPress.DB
+
+		remove_filter( 'query', $watch );
+		foreach ( $sent as $q ) {
+			$this->assertDoesNotMatchRegularExpression( '/SUBSTRING_INDEX|\bREGEXP\b/i', $q );
+		}
+	}
+
 	public function test_create_grant_refuses_a_user_id_below_one(): void {
 		$this->assertSame( 0, Tokens::create_grant( $this->client_id, 0, array(), \AIWithMe\OAuth\Ceiling::highest( 0 ) ) );
 		$this->assertGreaterThan( 0, Tokens::create_grant( $this->client_id, $this->editor, array(), \AIWithMe\OAuth\Ceiling::highest( $this->editor ) ) );
+	}
+
+	public function test_create_grant_stores_the_outside_mark_once_from_its_filter(): void {
+		global $wpdb;
+		$outside = static fn( int $id ) => (int) $wpdb->get_var( $wpdb->prepare( 'SELECT outside FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $id ) );
+		$role    = \AIWithMe\OAuth\Ceiling::highest( $this->editor );
+		$inside  = Tokens::create_grant( $this->client_id, $this->editor, array(), $role );
+		$this->assertSame( 0, $outside( $inside ), 'no filter: inside' );
+
+		$seen = array();
+		$mark = static function ( $flag, $user_id, $client_id ) use ( &$seen ) {
+			$seen = array( $flag, $user_id, $client_id );
+			return true;
+		};
+		add_filter( 'aiwm_grant_outside', $mark, 10, 3 );
+		$marked = Tokens::create_grant( $this->client_id, $this->editor, array(), $role );
+		remove_filter( 'aiwm_grant_outside', $mark, 10 );
+		$this->assertSame( array( false, $this->editor, $this->client_id ), $seen, 'the filter gets false, the user id and the client id' );
+		$this->assertSame( 1, $outside( $marked ) );
+
+		// The mark is stored, not re-read: a later filter changes neither grant.
+		add_filter( 'aiwm_grant_outside', '__return_true' );
+		$this->assertSame( 0, $outside( $inside ) );
+		remove_filter( 'aiwm_grant_outside', '__return_true' );
+		$this->assertSame( 1, $outside( $marked ) );
 	}
 
 	public function test_public_client_needs_no_secret(): void {
@@ -1116,7 +1197,8 @@ class TokensTest extends WP_UnitTestCase {
 	/** replace() tells a fault from a missing row, and spent() answers a fault with a 500 while still revoking. */
 	public function test_a_failed_tombstone_rename_is_server_error_and_still_revokes(): void {
 		global $wpdb;
-		$rename = static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->options}` SET option_value" );
+		// replace()'s write: $wpdb->update by exact name (#162), which quotes the column as `option_value`
+		$rename = static fn( $q ) => str_starts_with( $q, "UPDATE `{$wpdb->options}` SET `option_value`" );
 		$code   = $this->code();
 		$c      = AuthCodes::redeem( $code, $this->client_id, self::REDIRECT, self::VERIFIER, null );
 		$grant  = Tokens::create_grant( $this->client_id, $c['user_id'], $c['abilities'], $c['role'] );
@@ -1236,11 +1318,11 @@ class TokensTest extends WP_UnitTestCase {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$stored = $wpdb->get_var( $wpdb->prepare( "SELECT abilities FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $this->grant_of( $p ) ) );
 		$this->assertSame( $approved, json_decode( $stored, true ) );
-		// The code's May do (administrator) may publish, so the publish gate opened with the grant; closed, it is not served.
+		// The code's May do (administrator) may publish, but the gate starts closed (#288): publishing is served once it opens.
 		$all = array_column( $approved, 'name' );
-		$this->assertEqualSets( $all, Tokens::validate_access( $p['access_token'] )->abilities );
-		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}aiwm_grants SET publish_on = NULL WHERE id = %d", $this->grant_of( $p ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$this->assertEqualSets( array_diff( $all, Features::publish_tools() ), Tokens::validate_access( $p['access_token'] )->abilities );
+		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'publish_on' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $this->grant_of( $p ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertEqualSets( $all, Tokens::validate_access( $p['access_token'] )->abilities );
 	}
 
 	public function test_a_provider_change_or_a_destructive_flip_serves_nothing_from_the_stored_grant(): void {
@@ -1818,9 +1900,10 @@ class TokensTest extends WP_UnitTestCase {
 			$pair = $this->token( $this->exchange_params_with_code( $code ) );
 			$this->assertSame( 200, $pair['_status'] );
 			$this->assertSame( $role, Tokens::validate_access( $pair['access_token'], false )->role );
-			// The internal publish gate opens with the grant exactly when the picked role may publish.
+			// #288: the publish gate starts closed whatever role was picked; only Let it publish opens it.
 			$gate = $wpdb->get_var( $wpdb->prepare( "SELECT publish_on FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $this->grant_of( $pair ) ) ); // phpcs:ignore WordPress.DB
-			'drafts' === $role ? $this->assertNull( $gate, $role ) : $this->assertNotNull( $gate, $role );
+			$this->assertNull( $gate, $role );
+			$this->assertEmpty( array_intersect( Features::publish_tools(), Tokens::validate_access( $pair['access_token'], false )->abilities ), $role );
 		}
 	}
 
@@ -1889,7 +1972,7 @@ class TokensTest extends WP_UnitTestCase {
 
 	public function test_create_grant_refuses_a_ceiling_above_the_person_as_defence_in_depth(): void {
 		global $wpdb;
-		$count = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ); // phpcs:ignore WordPress.DB
+		$count  = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aiwm_grants" ); // phpcs:ignore WordPress.DB
 		$before = $count();
 		$this->assertSame( 0, Tokens::create_grant( $this->client_id, $this->editor, array(), 'administrator' ) );
 		$code = AuthCodes::issue( $this->client_id, self::REDIRECT, self::challenge(), 'site', Metadata::resource_url(), $this->editor, array(), 'administrator' );

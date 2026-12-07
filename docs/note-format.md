@@ -8,7 +8,7 @@ ai-with-me.com.
 ## Which stores write these files
 
 - **The GitHub store add-on for WordPress** (`ai-with-me-store-github`), in a private GitHub repo the person owns.
-- **ai-with-me.com with a GitHub repo**, in the same repo layout, so one repo works from either.
+- **ai-with-me.com with a GitHub repo**, in the same repo layout. One home at a time: a repo another home claimed is refused (`.site`, below).
 - **ai-with-me.com with a computer as the store**: the AI With Me connector on that computer keeps the files under
   `<its folder>/store/ai-with-me/`. While the computer is offline, ai-with-me.com holds new notes only as sealed queue
   items, never as files, and the computer writes them when it reconnects.
@@ -106,7 +106,8 @@ Where the stores differ:
 - **The WordPress add-on** lists each such file on its owner's profile with the reason, and also lists a file larger
   than 1 MB and a symbolic link.
 - **ai-with-me.com with a GitHub repo** never follows a symbolic link, skips a note whose text is over 8,000 code
-  points, and answers a read with a storage fault, reading nothing, when any file in the repo's archive is over 1 MB.
+  points, and answers a read with a storage fault, reading nothing, when any file in the feature's own folder is over
+  1 MB. A large file elsewhere in the repo is skipped, not read.
 - **The computer connector** never follows a symbolic link and skips a note whose text is over 8,000 code points.
 
 ## Editing by hand

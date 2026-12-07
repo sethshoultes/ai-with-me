@@ -11,11 +11,10 @@ defined( 'ABSPATH' ) || exit;
 
 final class Redirects {
 
-	/** Callbacks matched exactly. */
-	private const EXACT = array(
-		'https://chatgpt.com/connector_platform_oauth_redirect',
-		'https://agent.meta.ai/api/hatch/oauth/callback',
-	);
+	public const MUSE = 'https://agent.meta.ai/api/hatch/oauth/callback'; // Muse's, on the web and in its phone app alike.
+
+	/** Callbacks matched exactly. The last is AI With Me's own phone app (its CIMD client is mcp.ai-with-me.com/app/client.json). */
+	private const EXACT = array( 'https://chatgpt.com/connector_platform_oauth_redirect', self::MUSE, 'https://mcp.ai-with-me.com/app/wp' );
 
 	/** Hosts allowed any path under the prefix; claude.ai has renamed its callback before. */
 	private const PREFIX_HOSTS = array( 'claude.ai', 'claude.com' );

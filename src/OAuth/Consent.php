@@ -9,6 +9,7 @@ namespace AIWithMe\OAuth;
 
 use AIWithMe\Features;
 use AIWithMe\Http\Reply;
+use AIWithMe\Plugin;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -264,6 +265,9 @@ final class Consent {
 			return new Reply( 400, self::headers(), self::page( $client, $redirect, $user_id, $features, $request_id, is_array( $req['query'] ?? null ) ? $req['query'] : array(), $error ) );
 		}
 		$code = AuthCodes::issue( $client['client_id'], $redirect, (string) $p['code_challenge'], (string) $p['scope'], (string) $p['resource'], $user_id, $abilities, $role, $levels );
+		if ( null !== $code ) { // The next Allow screen starts from this choice, the only place one is made (#228).
+			update_user_meta( $user_id, Ceiling::DEFAULT_META, $role );
+		}
 		return self::back( $redirect, null === $code ? array( 'error' => 'server_error' ) : array( 'code' => $code ), $state );
 	}
 
@@ -375,7 +379,10 @@ final class Consent {
 			'administrator' => array( __( 'Everything I can do', 'ai-with-me' ), __( 'Like an Administrator', 'ai-with-me' ) ),
 		);
 		$picked  = Ceiling::preselect( $user_id );
-		$radios  = '';
+		if ( '' === (string) get_user_meta( $user_id, Ceiling::DEFAULT_META, true ) && Ceiling::SUGGESTED === $picked ) { // Picked for them: say why (#188, #228).
+			$choices[ $picked ][1] = __( 'Like an Author, the lowest role that publishes. Off until you press “Let it publish” under Your AI apps', 'ai-with-me' );
+		}
+		$radios = '';
 		foreach ( $choices as $role => $text ) {
 			$above   = ! Ceiling::allows( $user_id, $role );
 			$radios .= sprintf(
@@ -421,6 +428,11 @@ final class Consent {
 			: '<p>' . esc_html__( 'It will be able to use:', 'ai-with-me' ) . '</p><ul class="features">' . $can . '</ul>';
 		if ( $core ) {
 			$can .= '<p>' . esc_html__( 'AI With Me\'s own features publish only when what you pick above includes publishing, and they never delete posts.', 'ai-with-me' ) . '</p>';
+		}
+		// Settings is never offered here (#177): one line answers the question for an administrator, without a box.
+		// An outside user's grant (#97) can never have it, so it is not told it can be turned on later.
+		if ( Features::is_on( 'settings' ) && user_can( $user_id, 'manage_options' ) && ! apply_filters( 'aiwm_grant_outside', false, $user_id, $client['client_id'] ) ) {
+			$can .= '<p>' . esc_html__( 'This app can\'t change AI With Me\'s settings unless you turn that on for it later, under AI With Me, and only if you pick Administrator above.', 'ai-with-me' ) . '</p>';
 		}
 		$can .= sprintf(
 			'<dl><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl><p class="warn">%s</p>',
@@ -501,24 +513,15 @@ final class Consent {
 
 	/** A whole HTML document around $body, styled like wp-admin. */
 	private static function document( string $title, string $body ): string {
-		$css = 'body{margin:0;background:#fff;color:#1d1d1f;font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}'
-			. 'main{box-sizing:border-box;max-width:440px;margin:0 auto;padding:72px 28px 40px}a{color:#0066cc}a:hover{color:#004c99}'
-			. '.head{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;margin-bottom:28px}.marks{display:flex;align-items:center;gap:12px}'
-			. '.mark{width:56px;height:56px;border-radius:16px;background:#f5f5f7;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;text-transform:uppercase}.mark.site{background:#1d1d1f;color:#fff;font-size:18px}'
-			. 'h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.01em;line-height:1.2;overflow-wrap:anywhere}.who{margin:0;color:#515154}'
-			. 'fieldset{border:0;margin:0 0 28px;padding:0;display:flex;flex-direction:column;gap:10px}legend{font-weight:600;margin-bottom:10px;padding:0}'
-			. '.choice{display:flex;gap:12px;align-items:center;min-height:56px;padding:0 16px;border:1px solid #d2d2d7;border-radius:14px;cursor:pointer}.choice:has(input:checked){border:2px solid #0071e3;background:#e8f2fc;padding:0 15px}'
-			. '.choice:has(input:disabled){opacity:.5;cursor:not-allowed}.choice input{width:20px;height:20px;margin:0;flex:none}.choice>span{display:flex;flex-direction:column}.t{font-weight:600}.s{font-size:13px;color:#515154}'
-			. '.levels legend{margin-bottom:4px}.help{margin:0 0 6px;font-size:13px;color:#515154}.later{margin:0 0 20px;font-size:14px;color:#515154}details{margin:0 0 28px;font-size:14px}summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:#0066cc;font-weight:500}'
-			. 'dl{margin:0 0 12px}dt{color:#515154;font-size:12px}dd{margin:0 0 8px;font-weight:600}.muted{color:#515154;font-weight:400}.warn{border-left:4px solid #dba617;background:#fcf9e8;padding:8px 12px}'
-			. '.error{margin:0 0 20px;border-left:4px solid #d63638;background:#fcf0f1;padding:8px 12px}.code{color:#515154;font-size:12px}.destructive{color:#8a2424}'
-			. '.buttons{display:flex;flex-direction:column;gap:10px}.buttons button{min-height:48px;border:0;background:transparent;color:#0066cc;font:500 16px Inter,system-ui,sans-serif;cursor:pointer;border-radius:14px}'
-			. '.buttons .primary{min-height:54px;background:#0071e3;color:#fff;font-weight:600;font-size:17px}button:focus-visible,summary:focus-visible,.choice:focus-within{outline:2px solid #0071e3;outline-offset:2px}';
+		// A standalone page served before WordPress builds its template, so there is no wp_head: WordPress prints the style here.
+		wp_register_style( 'aiwm-consent', plugins_url( 'assets/consent.css', Plugin::FILE ), array(), Plugin::VERSION );
+		ob_start();
+		wp_print_styles( 'aiwm-consent' );
 		return sprintf(
-			'<!DOCTYPE html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>%s</title><style>%s</style></head><body><main>%s</main></body></html>',
+			'<!DOCTYPE html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>%s</title>%s</head><body><main>%s</main></body></html>',
 			esc_attr( get_bloginfo( 'language' ) ),
 			esc_html( $title ),
-			$css,
+			(string) ob_get_clean(),
 			$body
 		);
 	}

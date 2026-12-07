@@ -124,33 +124,36 @@ final class OneTime {
 	 */
 	public static function replace( string $kind, string $secret, array $data ): bool|WP_Error {
 		global $wpdb;
+		$row = self::find( $kind, $secret );
+		if ( ! is_array( $row ) || self::end( $row ) <= time() ) {
+			return $row instanceof WP_Error ? $row : false;
+		}
+		// By its exact name, the expiry read in PHP: SUBSTRING_INDEX is MySQL's only (#162). A row taken since matches none.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$n = $wpdb->query(
-			$wpdb->prepare(
-				"UPDATE %i SET option_value = %s WHERE option_name LIKE %s AND CAST(SUBSTRING_INDEX(option_name, '_', -1) AS UNSIGNED) > %d",
-				$wpdb->options,
-				(string) wp_json_encode( $data ),
-				$wpdb->esc_like( self::prefix( $kind, $secret ) ) . '%',
-				time()
-			)
-		);
+		$n = $wpdb->update( $wpdb->options, array( 'option_value' => (string) wp_json_encode( $data ) ), array( 'option_name' => $row['option_name'] ) );
 		return false === $n ? self::fault() : 1 === (int) $n;
 	}
 
 	/** Deletes rows of $kind whose expiry has passed, matching only names of exactly the shape put() writes. Returns how many. */
 	public static function purge( string $kind ): int {
+		return self::purge_where( Plugin::PREFIX . $kind . '_', '/^' . preg_quote( Plugin::PREFIX . $kind, '/' ) . '_[0-9a-f]{64}_(\d+)$/' );
+	}
+
+	/**
+	 * Deletes the rows named $like… whose whole name matches $shape and whose expiry (its one group) has passed. The
+	 * shape and expiry are read in PHP, so this runs alike on MySQL, MariaDB and SQLite: SUBSTRING_INDEX and REGEXP are
+	 * MySQL's only (#162). Each name holds its expiry, so deleting an expired name never takes a live row.
+	 */
+	public static function purge_where( string $like, string $shape ): int {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$n = $wpdb->query(
-			$wpdb->prepare(
-				"DELETE FROM %i WHERE option_name LIKE %s AND option_name REGEXP %s AND CAST(SUBSTRING_INDEX(option_name, '_', -1) AS UNSIGNED) <= %d",
-				$wpdb->options,
-				$wpdb->esc_like( Plugin::PREFIX . $kind . '_' ) . '%',
-				'^' . Plugin::PREFIX . $kind . '_[0-9a-f]{64}_[0-9]+$',
-				time()
-			)
-		);
-		return (int) $n;
+		$names = (array) $wpdb->get_col( $wpdb->prepare( 'SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( $like ) . '%' ) );
+		$n     = 0;
+		foreach ( $names as $name ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$n += preg_match( $shape, (string) $name, $m ) && (int) $m[1] <= time() ? (int) $wpdb->delete( $wpdb->options, array( 'option_name' => $name ) ) : 0;
+		}
+		return $n;
 	}
 
 	/**

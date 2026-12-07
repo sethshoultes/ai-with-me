@@ -878,6 +878,8 @@ class McpServerTest extends WP_UnitTestCase {
 		wp_set_current_user( $this->editor );
 		$this->assertTrue( Connections::set_role( $later, $this->editor, 'editor' ) );
 		$this->assertSame( 'editor', $col( 'role', $later ) );
+		$this->assertNull( $col( 'publish_on', $later ), 'a raise never opens publishing (#288)' );
+		$this->assertTrue( Connections::open_publishing( $later, $this->editor ) );
 		$this->assertNotNull( $col( 'publish_on', $later ) );
 		$this->assertSame( 'drafts', $col( 'role', $older ), 'the older grant of the same client is its own row' );
 		$this->assertNull( $col( 'publish_on', $older ) );
@@ -1153,6 +1155,7 @@ class McpServerTest extends WP_UnitTestCase {
 
 			// The control: the same site, an author ceiling, publishes.
 			$author = $this->token( null, $admin, 'author' );
+			$this->switch_publish_on( $author ); // Let it publish, which a new grant needs first (#288).
 			$this->assertFalse( $this->call( $author, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['result']['isError'] );
 			$this->assertSame( 'publish', get_post_status( $id ) );
 		} finally {

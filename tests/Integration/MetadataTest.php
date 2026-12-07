@@ -212,7 +212,15 @@ class MetadataTest extends WP_UnitTestCase {
 		$this->assertSame( 'Notes your AI apps saved on this site, through AI With Me.', $card['description'] );
 		$this->assertSame( Plugin::VERSION, $card['version'] );
 		$this->assertSame( 'http://example.org/', $card['websiteUrl'] );
-		$this->assertSame( array( array( 'type' => 'streamable-http', 'url' => Metadata::protected_resource()['resource'] ) ), $card['remotes'] );
+		$this->assertSame(
+			array(
+				array(
+					'type' => 'streamable-http',
+					'url' => Metadata::protected_resource()['resource'],
+				),
+			),
+			$card['remotes']
+		);
 		$this->assertStringNotContainsString( 'tagline', $reply->body );
 		// The other direction: the title follows the site title, the description does not follow the tagline.
 		update_option( 'blogname', '' );
@@ -230,6 +238,60 @@ class MetadataTest extends WP_UnitTestCase {
 		update_option( 'blogname', str_repeat( 'é', 140 ) );
 		$card = json_decode( Metadata::root_reply( '/.well-known/ai-catalog.json' )->body, true )['entries'][0]['data'];
 		$this->assertSame( 100, mb_strlen( $card['title'] ) );
+	}
+
+	/** The site proof (#275): a value in the cloud's form becomes the card's x-ai-with-me-site; anything else adds nothing. */
+	public function test_ai_catalog_carries_only_a_well_formed_site_proof(): void {
+		$card  = static fn (): array => json_decode( Metadata::root_reply( '/.well-known/ai-catalog.json' )->body, true )['entries'][0]['data'];
+		$plain = $card();
+		$this->assertArrayNotHasKey( 'x-ai-with-me-site', $plain );
+		$proof = 'aiwm-site-' . str_repeat( 'Ab9_-', 8 ) . 'xyz';
+		$give  = static fn ( $value ) => static fn (): mixed => $value;
+		add_filter( 'aiwm_site_proof', $give( $proof ) );
+		$with = $card();
+		$this->assertSame( $proof, $with['x-ai-with-me-site'] );
+		unset( $with['x-ai-with-me-site'] );
+		$this->assertSame( $plain, $with, 'the proof adds one field and changes nothing else' );
+		remove_all_filters( 'aiwm_site_proof' );
+		foreach ( array( '', 'aiwm-site-short', $proof . 'x', 'other-' . substr( $proof, 5 ), substr( $proof, 0, -1 ) . '"', substr( $proof, 0, -1 ) . "\n", $proof . "\n", array( $proof ), 42 ) as $bad ) {
+			add_filter( 'aiwm_site_proof', $give( $bad ) );
+			$this->assertSame( $plain, $card(), wp_json_encode( $bad ) );
+			remove_all_filters( 'aiwm_site_proof' );
+		}
+	}
+
+	/**
+	 * Poppy, the Personal Agent Protocol 1.0: Muse's phone app asks for it before any OAuth
+	 * discovery and gives up on a 404. The domain is this host exactly; the one api is the MCP resource; public headers.
+	 */
+	public function test_poppy_names_this_host_and_its_mcp(): void {
+		update_option( 'blogname', 'Garden & <b>Notes</b>' );
+		$reply = Metadata::root_reply( '/.well-known/poppy.json' );
+		$this->assertNotNull( $reply );
+		$this->assertSame( 200, $reply->status );
+		$this->assertSame( 'application/json; charset=utf-8', $reply->headers['Content-Type'] );
+		$this->assertSame( '*', $reply->headers['Access-Control-Allow-Origin'] );
+		$this->assertSame( 'public, max-age=300', $reply->headers['Cache-Control'] );
+		$this->assertSame(
+			array(
+				'protocol_version' => '1.0',
+				'organization'     => array(
+					'name'   => 'Garden & Notes',
+					'domain' => 'example.org',
+				),
+				'apis'             => array(
+					array(
+						'type'        => 'mcp',
+						'url'         => Metadata::resource_url(),
+						'description' => Metadata::POPPY_DESCRIPTION,
+					),
+				),
+			),
+			json_decode( $reply->body, true )
+		);
+		update_option( 'blogname', '' );
+		$this->assertSame( 'AI With Me', json_decode( Metadata::root_reply( '/.well-known/poppy.json' )->body, true )['organization']['name'] );
+		$this->assertNull( Metadata::root_reply( '/.well-known/poppy.json', 'POST' ) );
 	}
 
 	/** A subdirectory install serves its catalog under its own path, naming its own resource; outside it, nothing. */

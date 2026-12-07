@@ -112,6 +112,53 @@ class PluginTest extends WP_UnitTestCase {
 		$this->assertSame( Schema::VERSION, (int) get_option( 'aiwm_schema_version' ) );
 	}
 
+	public function test_upgrading_from_7_adds_outside_as_0_and_records_8_only_with_the_column(): void {
+		global $wpdb;
+		Schema::install();
+		$grants = $wpdb->prefix . 'aiwm_grants';
+		$wpdb->query( $wpdb->prepare( 'ALTER TABLE %i DROP COLUMN outside', $grants ) );
+		$wpdb->insert( $grants, array( 'client_id' => 'c', 'user_id' => 1, 'client_name' => 'App', 'abilities' => '[]', 'created_at' => '2026-12-06 00:00:00', 'role' => 'author', 'memory_levels' => '["public"]' ) );
+		update_option( 'aiwm_schema_version', 7 );
+
+		$skip = static fn( $q ) => str_contains( $q, 'ADD COLUMN `outside`' ) || str_contains( $q, 'ADD COLUMN outside' ) ? 'SELECT 1' : $q;
+		add_filter( 'query', $skip, 1 );
+		Schema::install();
+		remove_filter( 'query', $skip, 1 );
+		$this->assertSame( 7, (int) get_option( 'aiwm_schema_version' ), 'no outside column, no version 8' );
+
+		Schema::install();
+		$this->assertSame( Schema::VERSION, (int) get_option( 'aiwm_schema_version' ) );
+		$this->assertSame( array( '0' ), $wpdb->get_col( $wpdb->prepare( 'SELECT outside FROM %i', $grants ) ), 'an existing grant reads 0' );
+	}
+
+	/**
+	 * #288: up to 0.4.11, Allow opened publishing with the grant (publish_on and created_at from one now()). The upgrade to
+	 * 9 closes those, and only those: a gate opened later, by Let it publish, stays open, and a closed one stays closed.
+	 */
+	public function test_upgrading_from_8_closes_publishing_opened_at_allow_only(): void {
+		global $wpdb;
+		Schema::install();
+		$grants = $wpdb->prefix . 'aiwm_grants';
+		$row    = static fn( ?string $publish_on ) => $wpdb->insert( $grants, array( 'client_id' => 'c', 'user_id' => 1, 'client_name' => 'App', 'abilities' => '[]', 'created_at' => '2026-12-06 00:00:00', 'role' => 'author', 'memory_levels' => '["public"]', 'publish_on' => $publish_on ) ) ? (int) $wpdb->insert_id : 0;
+		$at_allow = $row( '2026-12-06 00:00:00' );
+		$later    = $row( '2026-12-06 09:30:00' );
+		$closed   = $row( null );
+		$this->assertGreaterThan( 0, $at_allow * $later * $closed );
+		update_option( 'aiwm_schema_version', 8 );
+
+		Schema::install();
+		$this->assertSame( 9, (int) get_option( 'aiwm_schema_version' ) );
+		$gate = static fn( int $id ) => $wpdb->get_var( $wpdb->prepare( 'SELECT publish_on FROM %i WHERE id = %d', $grants, $id ) );
+		$this->assertNull( $gate( $at_allow ), 'opened at Allow: closed' );
+		$this->assertSame( '2026-12-06 09:30:00', $gate( $later ), 'opened by Let it publish: still open' );
+		$this->assertNull( $gate( $closed ) );
+
+		// Recorded at 9, a later install never closes a gate again, even one that happens to match.
+		$wpdb->update( $grants, array( 'publish_on' => '2026-12-06 00:00:00' ), array( 'id' => $at_allow ) );
+		Schema::install();
+		$this->assertSame( '2026-12-06 00:00:00', $gate( $at_allow ) );
+	}
+
 	public function test_plugins_loaded_upgrades_an_older_schema_only(): void {
 		Schema::install();
 		$alters = 0;
@@ -209,6 +256,7 @@ class PluginTest extends WP_UnitTestCase {
 		set_transient( 'aiwm_schema_retry', 1, 3600 );
 		$user = self::factory()->user->create();
 		update_user_meta( $user, \AIWithMe\OAuth\Tokens::REVOKED_META, '1' );
+		update_user_meta( $user, \AIWithMe\OAuth\Ceiling::DEFAULT_META, 'editor' );
 
 		define( 'WP_UNINSTALL_PLUGIN', 'ai-with-me/ai-with-me.php' );
 		require dirname( __DIR__, 2 ) . '/uninstall.php';
@@ -222,6 +270,7 @@ class PluginTest extends WP_UnitTestCase {
 		global $wpdb;
 		$this->assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\\_rl\\_%' OR option_name LIKE 'aiwm\\_consent\\_%' OR option_name LIKE 'aiwm\\_code\\_%' OR option_name LIKE '%transient%aiwm\\_cimd\\_%'" ) ); // phpcs:ignore WordPress.DB
 		$this->assertSame( '', get_user_meta( $user, \AIWithMe\OAuth\Tokens::REVOKED_META, true ), 'the per-user revocation time' );
+		$this->assertSame( '', get_user_meta( $user, \AIWithMe\OAuth\Ceiling::DEFAULT_META, true ), 'the Allow screen\'s remembered ceiling' );
 		// Nothing of ours is left under any name.
 		$this->assertSame( array(), $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'aiwm\\_%' OR option_name LIKE '%transient%aiwm\\_%'" ) ); // phpcs:ignore WordPress.DB
 	}

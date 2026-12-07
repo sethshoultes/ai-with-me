@@ -6,8 +6,21 @@
 set -euo pipefail
 
 # +22 for the AI Catalog (#152): the coding standard puts each keyed array value on its own line.
-CORE_MAX=7581
-DEFAULTS_MAX=2000
+# +187 core and +434 defaults for settings through the connection (#177): a sixth default feature (src/Abilities/Settings.php,
+# with its record and undo) and its gate in Connections, Features, Schema, Tokens, Menu and Consent.
+# +11 core for a first-timer's Connect (#188, #191, #192): the Connect tab warns, with Site Health's fix, when AI apps
+# can't find how to sign in (kept 10 minutes), and the plugin row links to Connect.
+# +9 core for a real Reconnect (#228): it ends that connection, after a confirm, so the app signs in again through the
+# Allow screen with memory; and Acts as names you, or the person with their login and role.
+# +36 core, the lead's ruling: poppy.json for Seth's phone connect (#242) and, for Muse's eighth-read blockers (#237),
+# Reconnect on every own row and Stop publishing with on-page asks (#243). Neither is trimmed.
+# +47 core, the lead's ruling: Seth's Client ID fallback (Muse message 62). Muse's phone gets a Client ID to copy, on the
+# Connect card and on the phone steps page its QR code opens (the designer's read): the site's own public client with
+# Muse's callback, made once, never pruned, dropped by the last Disconnect all.
+# 7874: three lines on the Memory tab make each note say which app saved it and whether that
+# connection has ended, so a note's words and Your AI apps can't contradict each other.
+CORE_MAX=7874
+DEFAULTS_MAX=2434
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 while [ "$#" -gt 0 ]; do
 	case "$1" in

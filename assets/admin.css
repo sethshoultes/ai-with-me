@@ -16,7 +16,14 @@
 .aiwm-header > div { display: flex; flex-direction: column; gap: 8px; }
 .aiwm-header h1 { font-size: 40px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
 .aiwm-header p { font-size: 18px; color: #515154; }
-.aiwm-more-link { font-size: 15px; text-decoration: none; display: flex; align-items: center; gap: 6px; min-height: 44px; }
+.aiwm-tabs { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid #D2D2D7; }
+.aiwm-tab { display: inline-flex; flex: none; white-space: nowrap; align-items: center; min-height: 44px; padding: 0 14px; font-size: 15px; color: #1D1D1F; text-decoration: none; border-radius: 10px 10px 0 0; }
+.aiwm-header + .aiwm-tabs { margin-top: -24px; }
+.aiwm > .notice.inline { margin: 0; } /* the page's own 40px gap above and below, so a notice sits evenly between the tabs and the card */
+.aiwm-tab:hover { color: #0071E3; }
+.aiwm-tab[aria-current="page"] { color: #0071E3; box-shadow: inset 0 -3px 0 #0071E3; }
+.aiwm-tab:focus-visible { outline: 2px solid #0071E3; outline-offset: -2px; }
+.aiwm-notes h2, .aiwm-features h2 { font-size: 22px; }
 
 .aiwm-card { background: #FFFFFF; border-radius: 20px; padding: 32px 40px; display: flex; flex-direction: column; gap: 8px; }
 .aiwm-title { display: flex; flex-direction: column; gap: 6px; }
@@ -41,7 +48,7 @@
 .aiwm-connect-main { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
 .aiwm-qr { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; background: #F5F5F7; border-radius: 16px; padding: 24px; box-sizing: border-box; }
 .aiwm-qr svg { display: block; }
-.aiwm .aiwm-qr-caption { font-size: 14px; color: #515154; text-align: center; line-height: 1.4; }
+.aiwm .aiwm-qr-caption { font-size: 14px; color: #515154; text-align: center; line-height: 1.4; text-wrap: pretty; } /* no one word left alone on the last line (#276) */
 
 .aiwm-apps .aiwm-title { margin-bottom: 8px; }
 .aiwm-apps .aiwm-title p { font-size: 14px; }
@@ -52,8 +59,9 @@
 .aiwm-app-name { display: flex; flex-direction: column; gap: 2px; font-size: 16px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .aiwm-app-name .aiwm-muted { font-size: 13px; font-weight: 400; color: #515154; }
 .aiwm-reconnect { align-self: flex-start; font-size: 13px; font-weight: 400; color: #86868B; }
-.aiwm .aiwm-reconnect { color: #86868B; }
-.aiwm .aiwm-reconnect:hover { color: #515154; }
+.aiwm .aiwm-reconnect { color: #0066CC; }
+.aiwm .aiwm-reconnect:hover { color: #004C99; }
+.aiwm summary.aiwm-reconnect { padding: 0; border: 0; background: none; text-align: left; text-decoration: underline; cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 400; line-height: inherit; color: #0066CC; }
 .aiwm-app-when { font-size: 14px; color: #515154; }
 .aiwm-app-controls, .aiwm-app-disconnect { display: flex; align-items: center; gap: 8px; }
 .aiwm-app-disconnect { justify-content: flex-end; }
@@ -82,11 +90,26 @@
 .aiwm-levels-why, .aiwm-refused { flex-basis: 100%; contain: inline-size; font-size: 13px; color: #515154; }
 .aiwm-refused { color: #B3261E; }
 .aiwm-saved { font-size: 13px; color: #248A3D; }
-.aiwm-publishing, .aiwm-why { display: inline-flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; column-gap: 4px; font-size: 13px; color: #515154; }
-.aiwm-publishing form { display: inline; }
-.aiwm-publishing .aiwm-text-button { min-height: 32px; padding: 0 4px 0 0; font-size: 13px; }
+.aiwm-publishing, .aiwm-why, .aiwm-settings { display: inline-flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; column-gap: 4px; font-size: 13px; color: #515154; }
+.aiwm-publishing form, .aiwm-settings form { display: inline; }
+.aiwm-publishing .aiwm-text-button, .aiwm-settings .aiwm-text-button { min-height: 32px; padding: 0 4px 0 0; font-size: 13px; }
 .aiwm-text-button { min-height: 44px; padding: 0 16px; border: 0; background: transparent; color: #0066CC; font-size: 14px; font-weight: 500; cursor: pointer; }
 .aiwm-text-button:hover { color: #004C99; }
+/* An ask on the page (#228): the button opens its question, with the real button under it; pressing it again closes it. */
+.aiwm details.aiwm-ask { display: inline; padding: 0; border-radius: 0; background: none; color: inherit; }
+.aiwm details.aiwm-ask > * + * { margin-top: 0; }
+.aiwm .aiwm-ask > summary { display: inline-flex; align-items: center; list-style: none; font-weight: 500; line-height: normal; }
+.aiwm .aiwm-ask > summary::-webkit-details-marker { display: none; }
+.aiwm details.aiwm-ask[open] { display: block; max-width: 28rem; padding: 8px 14px 4px; border-radius: 12px; background: #F5F5F7; text-align: left; }
+.aiwm-app-row:has(.aiwm-app-name details.aiwm-ask[open]) { align-items: start; } /* The row stays level with its name while Reconnect is asked. */
+.aiwm-ask-text { display: block; margin: 0 0 8px; font-size: 13px; font-weight: 400; line-height: 1.4; color: #1D1D1F; }
+.aiwm details.aiwm-ask[open] > summary { min-height: 32px; margin-bottom: 4px; padding: 0; color: #515154; line-height: 1.3; text-decoration: none; }
+.aiwm details.aiwm-ask[open] > summary:hover { color: #1D1D1F; }
+.aiwm details.aiwm-ask[open] > summary::after { content: "\00D7"; content: "\00D7" / ""; margin-left: 8px; font-size: 16px; line-height: 1; color: #86868B; }
+.aiwm .aiwm-ask button[type="submit"] { min-height: 32px; margin-bottom: 8px; padding: 6px 14px; border: 0; border-radius: 8px; background: #0066CC; color: #FFFFFF; font-size: 13px; font-weight: 500; line-height: 1.3; text-align: left; text-decoration: none; }
+.aiwm .aiwm-ask button[type="submit"]:hover { background: #004C99; color: #FFFFFF; }
+.aiwm .aiwm-ask button.aiwm-danger[type="submit"] { background: #B32D2E; }
+.aiwm .aiwm-ask button.aiwm-danger[type="submit"]:hover { background: #8A2424; }
 
 .aiwm-memory { flex-direction: row; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
 .aiwm-memory .aiwm-title p { font-size: 15px; }
@@ -112,7 +135,7 @@
 /* The first run. */
 .aiwm-first { display: flex; flex-direction: column; align-items: center; padding: 48px 0 8px; gap: 48px; }
 .aiwm-first-title { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; max-width: 640px; }
-.aiwm-first-title h1 { font-size: 48px; line-height: 1.1; font-weight: 700; letter-spacing: -0.025em; }
+.aiwm-first-title h2 { font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -0.025em; }
 .aiwm-first-title p { font-size: 19px; color: #515154; }
 .aiwm-first-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; width: 100%; }
 .aiwm-first-steps > li { margin: 0; background: #F5F5F7; border-radius: 20px; padding: 32px; display: flex; flex-direction: column; gap: 16px; }
@@ -156,7 +179,7 @@ body.aiwm-phone { margin: 0; background: #FFFFFF; }
 	.aiwm-header h1 { font-size: 32px; }
 	.aiwm-card, .aiwm-connect { padding: 24px 20px; }
 	.aiwm-first { padding-top: 24px; gap: 32px; }
-	.aiwm-first-title h1 { font-size: 34px; }
+	.aiwm-first-title h2 { font-size: 24px; }
 	.aiwm-first-steps { grid-template-columns: minmax(0, 1fr); }
 	.aiwm-first-steps > li { padding: 24px; }
 	.aiwm-steps-page { padding: 48px 20px 32px; }

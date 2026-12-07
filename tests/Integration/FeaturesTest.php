@@ -74,6 +74,8 @@ class FeaturesTest extends WP_UnitTestCase {
 				'ai-with-me/add-image'      => 'images',
 				'ai-with-me/publish-post'   => 'publish',
 				'ai-with-me/unpublish-post' => 'publish',
+				'ai-with-me/get-settings'   => 'settings',
+				'ai-with-me/update-setting' => 'settings',
 			),
 			$split
 		);
@@ -88,7 +90,10 @@ class FeaturesTest extends WP_UnitTestCase {
 
 	public function test_core_features_are_on_and_served_only_when_approved(): void {
 		$all = array_keys( self::shipped() );
-		$this->assertEqualSets( $all, Features::served_names( self::approve( $all ) ) );
+		// Settings (#177) starts off and is never approved at connect: its tools come only through a grant's gate.
+		$this->assertEqualSets( array_values( array_diff( $all, Features::settings_tools() ) ), Features::served_names( self::approve( $all ) ) );
+		$this->switch_feature( 'settings', true );
+		$this->assertSame( array(), array_intersect( Features::settings_tools(), Features::served_names( self::approve( $all ) ) ), 'not even switched on' );
 		$this->assertSame( array(), Features::served_names( self::approve( array() ) ) );
 		$this->assertSame( array( 'ai-with-me/get-post' ), Features::served_names( self::approve( array( 'ai-with-me/get-post', 'acme/unknown' ) ) ) );
 	}
@@ -596,8 +601,10 @@ class FeaturesTest extends WP_UnitTestCase {
 		$this->assertEqualSets(
 			array_keys( self::shipped() ),
 			array_keys( $input ) + array(
-				7 => 'ai-with-me/publish-post',
-				8 => 'ai-with-me/unpublish-post',
+				7  => 'ai-with-me/publish-post',
+				8  => 'ai-with-me/unpublish-post',
+				9  => 'ai-with-me/get-settings',
+				10 => 'ai-with-me/update-setting',
 			)
 		);
 		foreach ( $input as $name => $args ) {
@@ -608,6 +615,15 @@ class FeaturesTest extends WP_UnitTestCase {
 			$r = wp_get_ability( $name )->execute( array( 'post_id' => $draft ) );
 			$this->assertSame( 'publishing_off', $r->get_error_code(), $name );
 		}
+		// The settings tools refuse too: an editor never passes their manage_options check.
+		$this->assertSame( 'ability_invalid_permissions', wp_get_ability( 'ai-with-me/get-settings' )->execute( array() )->get_error_code() );
+		$r = wp_get_ability( 'ai-with-me/update-setting' )->execute(
+			array(
+				'id'    => 'feature:images',
+				'value' => false,
+			)
+		);
+		$this->assertSame( 'ability_invalid_permissions', $r->get_error_code() );
 		$this->assertSame( 'draft', get_post_status( $draft ) );
 	}
 }

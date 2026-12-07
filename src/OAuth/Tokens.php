@@ -10,6 +10,7 @@
 
 namespace AIWithMe\OAuth;
 
+use AIWithMe\Abilities\Settings;
 use AIWithMe\Features;
 use AIWithMe\Plugin;
 use WP_Error;
@@ -64,10 +65,13 @@ final class Tokens {
 				'abilities'     => (string) wp_json_encode( $abilities ),
 				'role'          => $role,
 				'memory_levels' => (string) wp_json_encode( $levels ),
-				// The internal publish gate (never shown): the picked May do is the person's recorded act, so it is
-				// open exactly when that role may publish and publishing is on site-wide (its switch clears the gate).
-				'publish_on'    => Ceiling::can_publish( $role ) && Features::is_on( 'publish' ) ? self::now() : null,
+				// The publish gate starts closed, whatever May do says: publishing is its own switch, which only the app's
+				// person opens with Let it publish under Your AI apps, as the Allow screen and Your AI apps both say (#288).
+				'publish_on'    => null,
 				'created_at'    => self::now(),
+				// Read once and stored, so a grant never turns inside later; an add-on that makes outside users (agent
+				// sign-in) returns true, and an outside grant can never get settings_on (#97).
+				'outside'       => (int) (bool) apply_filters( 'aiwm_grant_outside', false, $user_id, $client['client_id'] ),
 			)
 		);
 		return $ok ? (int) $wpdb->insert_id : 0;
@@ -128,7 +132,7 @@ final class Tokens {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
-				"SELECT g.id, g.user_id, g.client_id, g.client_name, g.abilities, g.publish_on, g.role, g.memory_levels FROM %i t JOIN %i g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = 'access' AND t.revoked = 0 AND t.expires_at > %s AND g.revoked_at IS NULL",
+				"SELECT g.id, g.user_id, g.client_id, g.client_name, g.abilities, g.publish_on, g.role, g.memory_levels, g.settings_on, g.outside FROM %i t JOIN %i g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = 'access' AND t.revoked = 0 AND t.expires_at > %s AND g.revoked_at IS NULL",
 				self::tokens(),
 				self::grants(),
 				hash( 'sha256', $token ),
@@ -150,7 +154,8 @@ final class Tokens {
 			'client_name'   => (string) $row->client_name,
 			'role'          => (string) $row->role,
 			// Publishing needs the switch AND a ceiling that may publish: under drafts the publish tools are not served.
-			'abilities'     => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), Ceiling::can_publish( $row->role ) ? $row->publish_on : null ),
+			// The settings tools need their own gate, an administrator role and a person who still manages the site (#177).
+			'abilities'     => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), Ceiling::can_publish( $row->role ) ? $row->publish_on : null, Settings::served( $row->settings_on, (string) $row->role, (int) $row->user_id, (bool) $row->outside ) ),
 			'memory_levels' => Levels::holds_memory( $abilities ) ? Levels::decode( $row->memory_levels ) : array(),
 		);
 	}

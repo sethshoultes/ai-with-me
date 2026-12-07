@@ -277,13 +277,20 @@ class ConsentTest extends WP_UnitTestCase {
 			)
 		)['client_id'];
 		wp_set_current_user( $this->editor );
+		unset( $GLOBALS['wp_styles'] ); // A fresh request's asset list, as the page has in production.
 
 		$r = $this->get( $this->query( array( 'client_id' => $named ) ) );
 		$this->assertSame( 200, $r->status );
 		$this->assertStringStartsWith( 'text/html', $r->headers['Content-Type'] );
 		$this->assertStringStartsWith( '<!DOCTYPE html>', $r->body );
 		$this->assertStringContainsString( '</html>', $r->body );
-		$this->assertStringContainsString( '<style>', $r->body );
+		// The page's CSS is printed by WordPress's printer, in the head, and the page carries no other style or script (#308).
+		$head = strstr( $r->body, '</head>', true );
+		$this->assertMatchesRegularExpression( "#<link rel=['\"]stylesheet['\"] id=['\"]aiwm-consent-css['\"] href=['\"][^'\"]+/assets/consent\\.css\\?ver=" . preg_quote( \AIWithMe\Plugin::VERSION, '#' ) . "['\"]#", $head );
+		$this->assertSame( 1, preg_match_all( '#<link\b#', $r->body ) );
+		$this->assertSame( 0, preg_match_all( '#<style\b|<script\b#', $r->body ) );
+		$this->assertStringStartsWith( 'body{margin:0;background:#fff;', (string) file_get_contents( dirname( AIWM_FILE ) . '/assets/consent.css' ) );
+		$this->assertSame( "frame-ancestors 'none'", $r->headers['Content-Security-Policy'] );
 		$this->assertStringContainsString( 'A &amp; B &quot;Q&quot;', $r->body );
 		$this->assertStringNotContainsString( '<img src=x', $r->body );
 		$this->assertStringContainsString( '&lt;img src=x onerror=alert(1)&gt;', $r->body );
@@ -924,6 +931,26 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertSame( 'access_denied', $q['error'] );
 	}
 
+	/** #228: the Allow screen is the one place an app's access is chosen, and the next one starts from that choice. */
+	public function test_allowing_remembers_the_choice_for_the_next_allow_screen(): void {
+		$checked = static fn( string $body ) => array_keys( array_filter( self::radios( $body ), static fn( $r ) => $r['checked'] ) );
+		$first = $this->get( $this->query() )->body;
+		$this->assertSame( array( 'author' ), $checked( $first ), 'control: nothing chosen yet' );
+		$this->assertStringContainsString( 'Like an Author, the lowest role that publishes. Off until you press “Let it publish” under Your AI apps', $first, 'it says why (#188)' );
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$this->assertArrayHasKey( 'code', $this->redirected( $this->post( array( 'role' => 'drafts' ) + $post + array( 'decision' => 'allow' ), $cookies ) ) );
+		$this->assertSame( 'drafts', get_user_meta( $this->editor, 'aiwm_allow_default', true ) );
+		$next = $this->get( $this->query() )->body;
+		$this->assertSame( array( 'drafts' ), $checked( $next ), 'the next Allow screen starts from it' );
+		$this->assertStringNotContainsString( 'the lowest role that publishes', $next, 'their own choice needs no reason' );
+		// A refused answer and a cancel change nothing.
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$this->assertSame( 400, $this->post( array( 'role' => 'administrator' ) + $post + array( 'decision' => 'allow' ), $cookies )->status );
+		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
+		$this->redirected( $this->post( array( 'role' => 'editor' ) + $post + array( 'decision' => 'cancel' ), $cookies ) );
+		$this->assertSame( 'drafts', get_user_meta( $this->editor, 'aiwm_allow_default', true ) );
+	}
+
 	public function test_the_allow_screen_preselects_the_saved_default_only_while_it_is_allowed(): void {
 		$checked = static fn( string $body ) => array_keys( array_filter( self::radios( $body ), static fn( $r ) => $r['checked'] ) );
 		update_user_meta( $this->editor, 'aiwm_allow_default', 'editor' );
@@ -942,6 +969,23 @@ class ConsentTest extends WP_UnitTestCase {
 		// The preselection is never what the server trusts: a higher posted role is still refused.
 		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
 		$this->assertSame( 400, $this->post( $post + array( 'decision' => 'allow', 'role' => 'editor' ), $cookies )->status );
+	}
+
+	public function test_the_allow_screen_never_tells_an_outside_user_settings_can_be_turned_on(): void {
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		update_option( Features::OPTION, array( Features::switch_key( 'settings' ) => true ) + (array) get_option( Features::OPTION, array() ) );
+		$line = 'unless you turn that on for it later';
+		$this->assertStringContainsString( $line, $this->get( $this->query(), $admin )->body, 'control: an administrator is told' );
+		$seen = array();
+		$mark = static function ( $flag, $user_id, $client_id ) use ( &$seen ) {
+			$seen = array( $user_id, $client_id );
+			return true;
+		};
+		add_filter( 'aiwm_grant_outside', $mark, 10, 3 );
+		$body = $this->get( $this->query(), $admin )->body;
+		remove_filter( 'aiwm_grant_outside', $mark, 10 );
+		$this->assertStringNotContainsString( $line, $body, 'an outside user (#97) is not' );
+		$this->assertSame( array( $admin, $this->client_id ), $seen );
 	}
 
 	// "<App> can see": the memory levels (#113 slice 1, Public and Private only).

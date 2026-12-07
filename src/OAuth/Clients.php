@@ -60,22 +60,7 @@ final class Clients {
 
 		$id     = wp_generate_uuid4();
 		$secret = 'client_secret_post' === $method ? wp_generate_password( 40, false ) : null;
-
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
-		$ok = $wpdb->insert(
-			self::table(),
-			array(
-				'client_id'     => $id,
-				'client_name'   => $name,
-				'redirect_uris' => (string) wp_json_encode( $uris ),
-				'auth_method'   => $method,
-				'secret_hash'   => null === $secret ? null : hash( 'sha256', $secret ),
-				'source'        => 'dcr',
-				'created_at'    => gmdate( 'Y-m-d H:i:s' ),
-			)
-		);
-		if ( ! $ok ) {
+		if ( ! self::insert( $id, $name, $uris, $method, null === $secret ? null : hash( 'sha256', $secret ), 'dcr' ) ) {
 			return new WP_Error( 'server_error', __( 'The client could not be saved.', 'ai-with-me' ), array( 'status' => 500 ) );
 		}
 
@@ -126,6 +111,45 @@ final class Clients {
 	/** Printable ASCII, 1 to MAX_ID characters: the only ids the ascii column can hold exactly. */
 	public static function is_id( string $client_id ): bool {
 		return 1 === preg_match( '/^[\x21-\x7e]{1,' . self::MAX_ID . '}$/D', $client_id );
+	}
+
+	/** Stores one client row: dcr (registered), or site (the site's own, Seth's Client ID fallback; never pruned). */
+	private static function insert( string $id, string $name, array $uris, string $method, ?string $secret_hash, string $source ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+		return (bool) $wpdb->insert(
+			self::table(),
+			array(
+				'client_id'     => $id,
+				'client_name'   => $name,
+				'redirect_uris' => (string) wp_json_encode( $uris ),
+				'auth_method'   => $method,
+				'secret_hash'   => $secret_hash,
+				'source'        => $source,
+				'created_at'    => gmdate( 'Y-m-d H:i:s' ),
+			)
+		);
+	}
+
+	/** The site's public client for an app with fixed callbacks (Muse message 62), reused; made only when $make (Fable on #251). */
+	public static function site_client( string $name, array $callbacks, bool $make ): ?string {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$id = $wpdb->get_var( $wpdb->prepare( 'SELECT client_id FROM %i WHERE source = %s AND client_name = %s ORDER BY created_at, client_id LIMIT 1', self::table(), 'site', $name ) );
+		if ( null === $id && $make ) {
+			$id = wp_generate_uuid4();
+			if ( ! self::insert( $id, $name, $callbacks, 'none', null, 'site' ) ) {
+				return null;
+			}
+		}
+		return null === $id ? null : (string) $id;
+	}
+
+	/** After a Disconnect all of $name: drops the site's client for it once no live grant uses it, so the next one is new. */
+	public static function drop_unused_site_client( string $name ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( $wpdb->prepare( 'DELETE c FROM %i c LEFT JOIN %i g ON g.client_id = c.client_id AND g.revoked_at IS NULL WHERE c.source = %s AND c.client_name = %s AND g.id IS NULL', self::table(), $wpdb->prefix . Plugin::PREFIX . 'grants', 'site', $name ) );
 	}
 
 	/**
