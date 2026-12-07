@@ -16,7 +16,8 @@ final class RateLimit {
 	/**
 	 * Name => [most allowed, window in seconds]. Bearer tokens and codes are never limited, so a valid one is never refused.
 	 * `register` and `cimd_fetch` count per IP bucket, `cimd_fetch_site` once for the site, `cimd_fetch_user` per
-	 * signed-in user, and `secret_fail` per `client_id|bucket`, counting wrong client_secret_post secrets only.
+	 * signed-in user, `secret_fail` per `client_id|bucket`, counting wrong client_secret_post secrets only, and
+	 * `setting_change` once for the site, counting an app's settings changes and never a person's undo (#177).
 	 */
 	public const LIMITS = array(
 		'register'        => array( 60, 3600 ),
@@ -24,6 +25,7 @@ final class RateLimit {
 		'cimd_fetch_site' => array( 100, 3600 ),
 		'cimd_fetch_user' => array( 10, 600 ),
 		'secret_fail'     => array( 20, 900 ),
+		'setting_change'  => array( 20, 3600 ),
 	);
 
 	/** Counter option names start with this and end with `_<window end, unix time>`. */
@@ -88,12 +90,9 @@ final class RateLimit {
 		return $count ?? PHP_INT_MAX;
 	}
 
-	/** Deletes counter rows whose window has ended. Returns how many. */
+	/** Deletes counter rows whose window has ended (the name's last part). Returns how many. */
 	public static function purge(): int {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$n = $wpdb->query( $wpdb->prepare( "DELETE FROM %i WHERE option_name LIKE %s AND CAST(SUBSTRING_INDEX(option_name, '_', -1) AS UNSIGNED) <= %d", $wpdb->options, $wpdb->esc_like( self::OPTION_PREFIX ) . '%', time() ) );
-		return (int) $n;
+		return OneTime::purge_where( self::OPTION_PREFIX, '/_(\d+)$/' );
 	}
 
 	/** Read straight from the table: the options cache would hide other workers' increments. Null for no row or a failed read. */

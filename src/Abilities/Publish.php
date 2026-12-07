@@ -9,6 +9,7 @@
 namespace AIWithMe\Abilities;
 
 use AIWithMe\Admin\Connections;
+use AIWithMe\Admin\Menu;
 use AIWithMe\Connection;
 use AIWithMe\Features;
 use AIWithMe\Plugin;
@@ -232,7 +233,7 @@ final class Publish {
 				esc_html( $user ? $user->display_name : '' ),
 				esc_html( get_the_title( (int) $r->post_id ) ),
 				esc_html( $what ),
-				esc_html( self::when( null !== $r->at ? $r->at : $r->created_at ) )
+				esc_html( Menu::when( null !== $r->at ? $r->at : $r->created_at ) )
 			);
 			if ( null === $r->undone_at ) {
 				Connections::button( 'aiwm_publish_undo', (int) $r->id, __( 'Undo', 'ai-with-me' ) );
@@ -312,11 +313,6 @@ final class Publish {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE undone_at IS NOT NULL OR COALESCE(at, created_at) < %s', self::table( 'publishes' ), gmdate( 'Y-m-d H:i:s', time() - self::KEEP ) ) );
-	}
-
-	/** A stored UTC datetime in the site's date and time format. */
-	private static function when( string $gmt ): string {
-		return (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $gmt . ' UTC' ) );
 	}
 
 	private static function table( string $name ): string {

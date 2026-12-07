@@ -59,9 +59,11 @@ class PublishTest extends WP_UnitTestCase {
 		return Tokens::create_grant( $client['client_id'], $user, self::approve( $names ?? $all ), $role ?? \AIWithMe\OAuth\Ceiling::highest( $user ) );
 	}
 
-	/** A grant whose May do may publish, so its publish gate is open. */
+	/** A grant whose May do may publish and whose person pressed Let it publish, so its publish gate is open. */
 	private function switched_on( int $user, string $app = 'Example App' ): int {
 		$g = $this->grant( $user, null, $app, 'author' );
+		$this->assertNull( self::publish_on( $g ), 'a new grant starts closed (#288)' );
+		$this->assertTrue( Connections::open_publishing( $g, $user ) );
 		$this->assertNotNull( self::publish_on( $g ) );
 		return $g;
 	}
@@ -118,37 +120,59 @@ class PublishTest extends WP_UnitTestCase {
 		$this->fail( 'The handler neither redirected nor died.' );
 	}
 
-	private function page_as( int $user ): string {
+	/** The page as $user, on $tab (?tab=), or the tab it opens on. */
+	private function page_as( int $user, string $tab = '' ): string {
 		wp_set_current_user( $user );
+		$_GET['tab'] = $tab;
 		ob_start();
 		Menu::render();
+		unset( $_GET['tab'] );
 		return (string) ob_get_clean();
 	}
 
 	// The switches and serving.
 
-	public function test_a_new_grant_opens_the_publish_gate_exactly_when_its_may_do_may_publish(): void {
+	/**
+	 * #288: Allow never opens publishing, whatever May do it picked. The Allow screen says publishing stays off until
+	 * "Let it publish" under Your AI apps, and only that press opens it.
+	 */
+	public function test_a_new_grant_starts_with_the_publish_gate_closed_whatever_its_may_do(): void {
 		$served = static fn( int $g ) => array_values( array_intersect( Features::publish_tools(), Tokens::validate_access( Tokens::issue_pair( $g, null )['access_token'] )->abilities ) );
-		$drafts = $this->grant( $this->author, null, 'Example App', 'drafts' );
-		$this->assertNull( self::publish_on( $drafts ) );
-		$this->assertSame( array(), $served( $drafts ) );
-		foreach ( array( 'author', 'editor', 'administrator' ) as $role ) {
+		foreach ( array( 'drafts', 'author', 'editor', 'administrator' ) as $role ) {
 			$g = $this->grant( $this->admin, null, 'Example App', $role );
-			$this->assertNotNull( self::publish_on( $g ), $role );
-			$this->assertEqualSets( Features::publish_tools(), $served( $g ), $role );
+			$this->assertNull( self::publish_on( $g ), $role );
+			$this->assertSame( array(), $served( $g ), $role );
 		}
-		// Publishing off site-wide: no new grant opens the gate (switching it off clears every gate).
-		$this->switch_feature( 'publish', false );
-		$this->assertNull( self::publish_on( $this->grant( $this->author, null, 'Example App', 'author' ) ) );
+		// An Author grant on a fresh Allow publishes only once its person presses Let it publish.
+		$g  = $this->grant( $this->author, null, 'Example App', 'author' );
+		$id = $this->draft( $this->author );
+		$this->as_connection( $this->author, $g );
+		$this->assertInstanceOf( WP_Error::class, Publish::publish( array( 'post_id' => $id ) ) );
+		$this->assertSame( 'draft', get_post_status( $id ) );
+		$this->assertStringContainsString( 'aiwm_done=publishing_opened', $this->let_it_publish_as( $this->author, $g ) );
+		$this->assertNotNull( self::publish_on( $g ) );
+		$this->assertEqualSets( Features::publish_tools(), $served( $g ) );
+		$this->as_connection( $this->author, $g );
+		$this->assertNotInstanceOf( WP_Error::class, Publish::publish( array( 'post_id' => $id ) ) );
+		$this->assertSame( 'publish', get_post_status( $id ) );
 	}
 
+	/** The old per-app switch is gone; an open row of yours has one way back, Stop publishing (#237), and nothing to open. */
 	public function test_the_screen_shows_no_publish_control_in_the_normal_state(): void {
 		$this->grant( $this->author, null, 'Example App', 'drafts' );
-		$this->switched_on( $this->author );
+		$open = $this->switched_on( $this->author );
 		$page = $this->page_as( $this->author );
-		foreach ( array( 'aiwm_publish_on', 'aiwm_publish_off', "Can't publish yet", '>Let it publish</button>', 'Stop publishing', 'Connect this app again to use publishing' ) as $gone ) {
+		foreach ( array( 'aiwm_publish_on', 'aiwm_publish_off', "Can't publish yet", '>Let it publish</button>', 'Connect this app again to use publishing' ) as $gone ) {
 			$this->assertStringNotContainsString( $gone, $page );
 		}
+		$this->assertSame( 1, substr_count( $page, 'name="action" value="aiwm_close_publishing"' ), 'the open row: one Stop publishing' );
+		$this->assertStringContainsString( '<input type="hidden" name="action" value="aiwm_close_publishing"><input type="hidden" name="grant_id" value="' . $open . '">', $page, 'on that row\'s own grant' );
+		$this->assertStringNotContainsString( 'value="aiwm_open_publishing"', $page, 'open: nothing to open' );
+		$this->grant( $this->other, null, 'Example App', 'drafts' );
+		$drafts = $this->page_as( $this->other );
+		$this->assertStringContainsString( 'aiwm-publishing', $drafts, 'control: the row is shown' );
+		$this->assertStringNotContainsString( 'aiwm_close_publishing', $drafts, 'a row that can\'t publish: nothing to stop' );
+		$this->assertStringNotContainsString( 'aiwm_open_publishing', $drafts, 'and nothing to open' );
 		$this->assertFalse( has_action( 'admin_post_aiwm_publish_off' ) );
 		$this->assertFalse( has_action( 'admin_post_aiwm_publish_on' ) );
 		$this->assertFalse( method_exists( Connections::class, 'set_publish' ) );
@@ -276,9 +300,11 @@ class PublishTest extends WP_UnitTestCase {
 		);
 		$page = $this->page_as( $this->author );
 		$_GET = array();
-		$this->assertStringContainsString( '1 post it scheduled is still set to go live. <a href="#aiwm-publishes">Undo them below.</a>', $page );
-		$this->assertStringContainsString( 'id="aiwm-publishes"', $page );
-		$this->assertStringContainsString( 'Undoing an unpublish publishes the post again', $page );
+		$this->assertStringContainsString( '1 post it scheduled is still set to go live. <a href="' . esc_url( Menu::url( 'more' ) . '#aiwm-publishes' ) . '">Undo them under More.</a>', $page, 'the undo list is on More (#176)' );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertStringContainsString( 'id="aiwm-publishes"', $more );
+		$this->assertStringContainsString( 'Undoing an unpublish publishes the post again', $more );
+		$this->assertMatchesRegularExpression( '#<td>[^<]+ UTC</td>#', $more, 'its When names the zone, as every date on the page does' );
 	}
 
 	public function test_schema_4_adds_the_table_and_the_column(): void {
@@ -495,7 +521,7 @@ class PublishTest extends WP_UnitTestCase {
 		$wpdb->update( $wpdb->prefix . 'aiwm_publishes', array( 'client_name' => '<b>Evil</b> App' ), array( 'post_id' => $p1 ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$this->assertSame( array( (string) $p1 ), array_column( Publish::rows( $this->author ), 'post_id' ) );
 		$this->assertEqualSets( array( (string) $p1, (string) $p2 ), array_column( Publish::rows( $this->admin ), 'post_id' ) );
-		$page = $this->page_as( $this->author );
+		$page = $this->page_as( $this->author, 'more' );
 		$this->assertStringContainsString( 'Published by AI apps', $page );
 		$this->assertStringContainsString( '&lt;b&gt;Evil&lt;/b&gt; App', $page );
 		$this->assertStringNotContainsString( '<b>Evil</b>', $page );
@@ -519,7 +545,7 @@ class PublishTest extends WP_UnitTestCase {
 			)
 		);
 		$this->assertCount( 1, Publish::rows( $this->author ) );
-		$this->assertStringContainsString( '(not confirmed)', $this->page_as( $this->author ) );
+		$this->assertStringContainsString( '(not confirmed)', $this->page_as( $this->author, 'more' ) );
 		$this->assertTrue( Publish::undo( (int) $wpdb->insert_id, $this->author ) );
 		$this->assertSame( 'draft', get_post_status( $id ) );
 	}
@@ -634,7 +660,7 @@ class PublishTest extends WP_UnitTestCase {
 		Publish::publish( array( 'post_id' => $id ) );
 		self::sign_in( null );
 		Tokens::revoke_grant( $g );
-		$this->assertStringContainsString( 'Gone App', $this->page_as( $this->author ) );
+		$this->assertStringContainsString( 'Gone App', $this->page_as( $this->author, 'more' ) );
 	}
 
 	// The role ceiling (#107): "May do" per app, and how it meets the publish switch.
@@ -694,12 +720,16 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertSame( 'drafts', Tokens::validate_access( $token, false )->role, 'the same token, read again' );
 	}
 
-	public function test_may_do_opens_and_closes_the_publish_gate_in_the_same_save(): void {
+	/** #288: raising May do out of Drafts only never opens the gate, even by its own person; lowering it closes it. */
+	public function test_may_do_never_opens_the_publish_gate_and_closes_it_in_the_same_save(): void {
 		$g     = $this->grant( $this->author, null, 'Example App', 'drafts' );
 		$token = Tokens::issue_pair( $g, null )['access_token'];
 		$this->assertNull( self::publish_on( $g ) );
 		$this->set_role_as( $this->author, $g, 'author' );
-		$this->assertNotNull( self::publish_on( $g ) );
+		$this->assertSame( 'author', self::role_of( $g ) );
+		$this->assertNull( self::publish_on( $g ), 'a raise is not Let it publish' );
+		$this->assertNotContains( Publish::PUBLISH_NAME, Tokens::validate_access( $token, false )->abilities );
+		$this->assertStringContainsString( 'aiwm_done=publishing_opened', $this->let_it_publish_as( $this->author, $g ) );
 		$this->assertContains( Publish::PUBLISH_NAME, Tokens::validate_access( $token, false )->abilities );
 		$this->set_role_as( $this->author, $g, 'drafts' );
 		$this->assertNull( self::publish_on( $g ) );
@@ -720,7 +750,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertNull( self::publish_on( $g ) );
 	}
 
-	// A gate opens only on a raise into publishing, or on "Let it publish" (#109 re-review).
+	// A gate opens only on "Let it publish" (#109 re-review; since #288, never on a raise into publishing).
 
 	private function let_it_publish_as( int $user, int $grant, bool $nonce = true ): string {
 		try {
@@ -745,13 +775,13 @@ class PublishTest extends WP_UnitTestCase {
 		$this->set_role_as( $this->admin, $closed, 'administrator' );
 		$this->assertNull( self::publish_on( $closed ), 'nor a raise between publishing roles' );
 
-		$open = $this->grant( $this->admin, null, 'Example App', 'author' );
+		$open = $this->switched_on( $this->admin );
 		$this->set_role_as( $this->admin, $open, 'editor' );
 		$this->assertNotNull( self::publish_on( $open ), 'an open gate stays open' );
 
 		$drafts = $this->grant( $this->author, null, 'Example App', 'drafts' );
 		$this->set_role_as( $this->author, $drafts, 'author' );
-		$this->assertNotNull( self::publish_on( $drafts ), 'the owner raising out of drafts opens it' );
+		$this->assertNull( self::publish_on( $drafts ), 'the owner raising out of drafts does not open it either (#288)' );
 	}
 
 	/**
@@ -761,17 +791,36 @@ class PublishTest extends WP_UnitTestCase {
 	public function test_every_row_says_where_publishing_stands_and_only_its_person_gets_let_it_publish(): void {
 		$g    = $this->closed( $this->author, 'author' );
 		$mine = $this->page_as( $this->author );
-		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet <form', $mine );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet. <details class="aiwm-ask"><summary class="aiwm-text-button">Let it publish</summary><span class="aiwm-ask-text">It can then publish and schedule its own posts under your name, when you ask it to. Each post it publishes is listed under More, with Undo.</span>', $mine, 'asked on the page (#237)' );
 		$this->assertStringContainsString( 'value="aiwm_open_publishing"', $mine );
 		$theirs = $this->page_as( $this->admin );
-		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet</span>', $theirs );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet. Only ' . esc_html( get_userdata( $this->author )->display_name ) . ' can let it publish.</span>', $theirs, 'someone else\'s app says who can (#208)' );
 		$this->assertStringNotContainsString( 'value="aiwm_open_publishing"', $theirs );
 
 		$this->let_it_publish_as( $this->author, $g );
-		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can publish</span>', $this->page_as( $this->author ) );
-		$this->assertStringNotContainsString( 'value="aiwm_open_publishing"', $this->page_as( $this->author ), 'open: nothing to press' );
+		$open = $this->page_as( $this->author );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can publish. <details class="aiwm-ask"><summary class="aiwm-text-button">Stop publishing</summary><span class="aiwm-ask-text">It goes back to leaving drafts. Posts it already published or scheduled stay as they are; undo them under More.</span>', $open, 'open: a way back, asked on the page (#237)' );
+		$this->assertStringNotContainsString( 'value="aiwm_open_publishing"', $open, 'open: nothing to open' );
+		// Stop publishing: its own person, or an administrator who sees the row; nobody else (#237).
+		$stop = function ( int $user ) use ( $g ): string {
+			try {
+				return $this->post_as( $user, 'handle_close_publishing', array( 'grant_id' => $g ), 'aiwm_close_publishing_' . $g );
+			} catch ( WPDieException $e ) {
+				return 'died: ' . $e->getMessage();
+			}
+		};
+		$this->assertStringContainsString( 'aiwm_done=publishing_closed', $stop( $this->author ) );
+		$this->assertNull( self::publish_on( $g ), 'its own person closed it' );
+		$this->assertStringContainsString( 'value="aiwm_open_publishing"', $this->page_as( $this->author ), 'closed: Let it publish again' );
+		$this->let_it_publish_as( $this->author, $g );
+		$this->assertStringNotContainsString( 'aiwm_done=publishing_closed', $stop( $this->other ), 'someone else who is not an administrator' );
+		$this->assertNotNull( self::publish_on( $g ), 'still open' );
+		$this->assertStringContainsString( 'value="aiwm_close_publishing"', $this->page_as( $this->admin ), 'an administrator sees Stop on another\'s row' );
+		$this->assertStringContainsString( 'aiwm_done=publishing_closed', $stop( $this->admin ) );
+		$this->assertNull( self::publish_on( $g ), 'an administrator closed it' );
+		$this->let_it_publish_as( $this->author, $g );
 		$this->set_role_as( $this->author, $g, 'drafts' );
-		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet</span>', $this->page_as( $this->author ) );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet.</span>', $this->page_as( $this->author ) );
 
 		$this->closed( $this->other, 'author' );
 		$this->switch_feature( 'publish', false );
@@ -787,7 +836,7 @@ class PublishTest extends WP_UnitTestCase {
 		$name  = esc_html( get_userdata( $this->author )->display_name );
 		$hint  = 'To have an app act as you, connect it again while signed in as yourself.';
 		$admin = $this->page_as( $this->admin );
-		$this->assertStringContainsString( '<span class="aiwm-muted">Acts as ' . $name . '</span>', $admin, 'someone else\'s row: the name only' );
+		$this->assertStringContainsString( '<span class="aiwm-muted">Acts as ' . $name . ' (' . esc_html( get_userdata( $this->author )->user_login ) . ', Author)</span>', $admin, 'someone else\'s row: the name and that account\'s role (#188)' );
 		$this->assertSame( 1, substr_count( $admin, $hint ), 'the reconnect hint is said once, behind Learn more, not per row (#175 designer)' );
 		$this->assertStringNotContainsString( 'greyed out because', $admin, 'the greyed-role reason is said once, behind Learn more, not per row (#175 designer)' );
 		$this->assertSame( 1, substr_count( $admin, 'A greyed role under May do is above what the app&#039;s person can do.' ) );
@@ -849,6 +898,8 @@ class PublishTest extends WP_UnitTestCase {
 		$grants = $wpdb->prefix . 'aiwm_grants';
 		$g      = $this->grant( $this->author, null, 'Example App', 'drafts' ); // Its publish gate closed, as a switch left off.
 		$on     = $this->switched_on( $this->other );
+		// Let it publish pressed after Allow: the upgrade to 9 closes only a gate opened in the same second as its grant (#288).
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET publish_on = created_at + INTERVAL 1 HOUR WHERE id = %d', $grants, $on ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$token  = Tokens::issue_pair( $g, null )['access_token'];
 		$drop   = static fn() => $wpdb->query( $wpdb->prepare( 'ALTER TABLE %i DROP COLUMN role', $grants ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
 		$drop();
@@ -879,45 +930,15 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertSame( '', self::role_of( $g ) );
 	}
 
-	// The Connect card's Allow-screen default (#107).
-
-	private function set_default_as( int $user, mixed $role, bool $nonce = true ): string {
-		$post = null === $role ? array() : array( 'role' => $role );
-		try {
-			return $this->post_as( $user, 'handle_allow_default', $post, $nonce ? 'aiwm_allow_default' : null );
-		} catch ( WPDieException $e ) {
-			return 'died: ' . $e->getMessage();
-		}
-	}
-
-	public function test_the_allow_default_saves_and_is_refused_above_the_viewer_or_without_its_nonce(): void {
-		$this->assertStringContainsString( 'aiwm_done=allow_default', $this->set_default_as( $this->author, 'drafts' ) );
-		$this->assertSame( 'drafts', get_user_meta( $this->author, 'aiwm_allow_default', true ) );
-		$this->assertStringContainsString( 'aiwm_done=allow_default', $this->set_default_as( $this->author, 'author' ) );
-		$this->assertSame( 'author', get_user_meta( $this->author, 'aiwm_allow_default', true ) );
-		foreach ( array( 'editor', 'administrator', 'superuser', '', null, array( 'drafts' ) ) as $bad ) {
-			$this->assertStringStartsWith( 'died: ', $this->set_default_as( $this->author, $bad ), (string) wp_json_encode( $bad ) );
-		}
-		$this->assertStringStartsWith( 'died: ', $this->set_default_as( $this->author, 'drafts', false ) );
-		$this->assertSame( 'author', get_user_meta( $this->author, 'aiwm_allow_default', true ), 'nothing stored' );
-		$this->assertStringContainsString( 'aiwm_done=allow_default', $this->set_default_as( $this->admin, 'administrator' ) );
-		$this->assertSame( 'administrator', get_user_meta( $this->admin, 'aiwm_allow_default', true ) );
-	}
-
-	public function test_the_connect_card_cards_check_the_default_and_disable_those_above_the_viewer(): void {
-		update_user_meta( $this->author, 'aiwm_allow_default', 'drafts' );
+	/** #228: no role cards on Connect that look like a grant; the Allow screen is where an app's access is chosen. */
+	public function test_connect_has_no_role_cards(): void {
 		wp_set_current_user( $this->author );
 		ob_start();
 		do_action( 'aiwm_connect_card_roles' );
 		$html = (string) ob_get_clean();
-		$this->assertStringContainsString( 'When it asks you to Allow, this app may:', $html );
-		$this->assertStringContainsString( '<input type="hidden" name="action" value="aiwm_allow_default">', $html );
-		$this->assertStringContainsString( 'name="role" value="drafts" role="radio" aria-checked="true">', $html );
-		$this->assertStringContainsString( 'name="role" value="author" role="radio" aria-checked="false">', $html );
-		$this->assertStringContainsString( "name=\"role\" value=\"editor\" role=\"radio\" aria-checked=\"false\" disabled='disabled'>", $html );
-		$this->assertStringContainsString( "name=\"role\" value=\"administrator\" role=\"radio\" aria-checked=\"false\" disabled='disabled'>", $html );
-		$this->assertStringContainsString( 'Writes drafts you publish', $html );
-		$this->assertStringContainsString( 'Writes its own posts; publishing is a switch you turn on', $html, 'the preselected card promises no publishing (#174)' );
+		$this->assertStringNotContainsString( 'aiwm_allow_default', $html );
+		$this->assertStringNotContainsString( 'role="radio"', $html );
+		$this->assertFalse( has_action( 'admin_post_aiwm_allow_default' ), 'and nothing saves from them' );
 	}
 
 	public function test_lowering_to_drafts_names_the_posts_that_will_still_publish_and_leaves_them_scheduled(): void {
@@ -942,7 +963,7 @@ class PublishTest extends WP_UnitTestCase {
 		);
 		$page = $this->page_as( $this->author );
 		$_GET = array();
-		$this->assertStringContainsString( '1 post it scheduled will still publish. <a href="#aiwm-publishes">Undo them under Published by AI apps.</a>', $page );
+		$this->assertStringContainsString( '1 post it scheduled will still publish. <a href="' . esc_url( Menu::url( 'more' ) . '#aiwm-publishes' ) . '">Undo them under More.</a>', $page );
 
 		// The other direction: raising it again, or a ceiling that may publish, names nothing.
 		$this->assertStringNotContainsString( 'aiwm_n=', $this->set_role_as( $this->author, $g, 'author' ) );
@@ -1065,9 +1086,9 @@ class PublishTest extends WP_UnitTestCase {
 		foreach ( array( $newer => 'drafts', $older => 'administrator' ) as $id => $role ) {
 			$this->assertMatchesRegularExpression( '#<select id="aiwm-role-' . $id . '" name="role">(?:(?!</select>).)*<option value="' . $role . '" selected#s', $page );
 		}
-		$this->assertSame( 1, substr_count( $page, 'data-aiwm-confirm="Disconnect 2 Example App connections? This one shares its app registration with the others."' ), 'the top row takes both' );
-		$this->assertMatchesRegularExpression( '#data-aiwm-confirm="Disconnect 2 Example App connections\?[^"]*"><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $newer . '">#', $page );
-		$this->assertMatchesRegularExpression( '#data-aiwm-confirm="Disconnect Example App\?"><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $older . '">#', $page, 'the folded row takes only itself, with no shared line' );
+		$this->assertSame( 1, substr_count( $page, '<span class="aiwm-ask-text">This ends 2 Example App connections: this one shares its app registration with the others. Your notes stay. To connect again, use AI With Me in Example App, or Connect an AI app.</span>' ), 'the top row takes both' );
+		$this->assertMatchesRegularExpression( '#<span class="aiwm-ask-text">This ends 2 Example App connections:[^<]*</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $newer . '">#', $page );
+		$this->assertMatchesRegularExpression( '#<span class="aiwm-ask-text">This ends Example App&\#039;s connection\.[^<]*</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $older . '">#', $page, 'the folded row takes only itself, with no shared line' );
 		// What the folded row's confirm said is what its Disconnect does: the older grant goes, the newer stays live.
 		$this->assertStringContainsString( 'aiwm_done=disconnected', $this->post_as( $this->admin, 'handle_disconnect', array( 'grant_id' => $older ), 'aiwm_disconnect_' . $older ) );
 		global $wpdb;
@@ -1076,7 +1097,22 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertTrue( $live( $newer ), 'the newer grant is still live' );
 		// The other direction: a client with one live grant asks plainly.
 		$this->memory_grant( $this->author );
-		$this->assertStringContainsString( 'data-aiwm-confirm="Disconnect Example App?"', $this->page_as( $this->author ) );
+		$page = $this->page_as( $this->author );
+		$this->assertStringContainsString( '<span class="aiwm-ask-text">This ends Example App&#039;s connection. Your notes stay. To connect again, use AI With Me in Example App, or Connect an AI app.</span>', $page );
+		// #228: asked on the page, never in a browser dialog an AI browser dismisses; the real button is inside the question.
+		$this->assertMatchesRegularExpression( '#<details class="aiwm-ask"><summary class="aiwm-text-button aiwm-danger">Disconnect</summary><span class="aiwm-ask-text">This ends Example App&\\#039;s connection\\.[^<]*</span> <form [^>]*>.*?<button type="submit" class="aiwm-text-button aiwm-danger">Disconnect</button></form></details>#s', $page );
+		$this->assertStringNotContainsString( 'confirm(', (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/admin.js' ) );
+	}
+
+	/** #237: every one of your own rows has Reconnect, asked on the page; someone else's row has none; each row says when it connected. */
+	public function test_every_own_row_has_reconnect_and_says_when_it_connected(): void {
+		$g    = $this->grant( $this->author, null, 'Example App', 'author' );
+		$mine = $this->page_as( $this->author );
+		$this->assertSame( 1, substr_count( $mine, '<summary class="aiwm-text-button">Reconnect</summary><span class="aiwm-ask-text">This ends this Example App connection.' ), 'a row with every tool still has Reconnect' );
+		$this->assertMatchesRegularExpression( '#<summary class="aiwm-text-button">Reconnect</summary>.*?<input type="hidden" name="action" value="aiwm_reconnect"><input type="hidden" name="grant_id" value="' . $g . '">#s', $mine );
+		$this->assertStringNotContainsString( 'Reconnect to add', $mine, 'nothing is missing, so the plain one' );
+		$this->assertStringNotContainsString( '>Reconnect</summary>', $this->page_as( $this->admin ), 'never on someone else\'s row' );
+		$this->assertMatchesRegularExpression( '#<span class="aiwm-app-when">Connected [A-Z][a-z]+ \d+, \d{4} \d+:\d\d [ap]m UTC<br>Never used</span>#u', $mine, 'the current row says when it connected, zone named, with ordinary spaces so it wraps' );
 	}
 
 	/** A client whose name changed between grants shows two rows; each Disconnect's count is what it then revokes. */
@@ -1084,7 +1120,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->memory_feature();
 		global $wpdb;
 		$revoked = static fn( int $user ) => (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE user_id = %d AND revoked_at IS NOT NULL', $wpdb->prefix . 'aiwm_grants', $user ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$confirm = static fn( string $page, int $id ) => preg_match( '#data-aiwm-confirm="Disconnect (?:(\d+) [^"]*|[^"]*)"><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $id . '">#', $page, $m ) ? (int) ( '' === ( $m[1] ?? '' ) ? 1 : $m[1] ) : 0;
+		$confirm = static fn( string $page, int $id ) => preg_match( '#<span class="aiwm-ask-text">This ends (?:(\d+) [^<]*|[^<]*)</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $id . '">#', $page, $m ) ? (int) ( '' === ( $m[1] ?? '' ) ? 1 : $m[1] ) : 0;
 		foreach ( array( 'the newer row' => true, 'the older row' => false ) as $which => $newer_row ) {
 			$user  = self::factory()->user->create( array( 'role' => 'author' ) );
 			$older = $this->memory_grant( $user );
@@ -1104,7 +1140,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->memory_feature();
 		global $wpdb;
 		$live    = static fn( int $id ) => null === $wpdb->get_var( $wpdb->prepare( 'SELECT revoked_at FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$confirm = static fn( string $page, int $id ) => preg_match( '#data-aiwm-confirm="Disconnect (?:(\d+) [^"]*|[^"]*)"><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $id . '">#', $page, $m ) ? (int) ( '' === ( $m[1] ?? '' ) ? 1 : $m[1] ) : 0;
+		$confirm = static fn( string $page, int $id ) => preg_match( '#<span class="aiwm-ask-text">This ends (?:(\d+) [^<]*|[^<]*)</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $id . '">#', $page, $m ) ? (int) ( '' === ( $m[1] ?? '' ) ? 1 : $m[1] ) : 0;
 		$a_older = $this->memory_grant( $this->author );
 		$a_newer = $this->memory_grant( $this->author, 'Example App', self::client_of( $a_older ) );
 		$b       = $this->memory_grant( $this->other, 'Example App', self::client_of( $a_older ) );
@@ -1123,9 +1159,11 @@ class PublishTest extends WP_UnitTestCase {
 		list( $older, $newer ) = $this->sibling_grants( $this->admin, 'administrator', true, 'drafts', false );
 		$this->assertStringContainsString( 'aiwm_done=', $this->set_role_as( $this->admin, $newer, 'author' ) );
 		$this->assertSame( 'author', self::role_of( $newer ) );
-		$this->assertNotNull( self::publish_on( $newer ), 'the owner raised it out of drafts' );
+		$this->assertNull( self::publish_on( $newer ), 'the owner raised it out of drafts: still closed until Let it publish (#288)' );
 		$this->assertSame( 'administrator', self::role_of( $older ), 'the older grant keeps its role' );
 		$this->assertSame( '2026-12-01 00:00:00', self::publish_on( $older ), 'and its gate' );
+		$this->let_it_publish_as( $this->admin, $newer );
+		$this->assertNotNull( self::publish_on( $newer ) );
 		// The folded grant: only it.
 		$this->set_role_as( $this->admin, $older, 'drafts' );
 		$this->assertSame( 'drafts', self::role_of( $older ) );

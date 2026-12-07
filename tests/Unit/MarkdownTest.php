@@ -470,25 +470,39 @@ class MarkdownTest extends TestCase {
 		$this->assertSame( serialize_blocks( $parsed ), $markup );
 	}
 
+	/**
+	 * The markup with only spelling kses may change between WordPress versions made uniform: a void element's closing
+	 * slash, the order of a tag's attributes, and zero padding in numeric entities. 7.1's kses writes `<hr />`, `&#039;`
+	 * and `&#091;`; 7.2's, rewritten on the HTML API, writes `<hr>`, `&#39;` and sorts attributes. Anything else, such as
+	 * a dropped attribute or tag or changed text, still differs.
+	 */
+	private static function same_html( string $html ): string {
+		$html = (string) preg_replace( '~&#0+(\d+);~', '&#$1;', $html );
+		return (string) preg_replace_callback(
+			'~<([a-z][a-z0-9]*)((?:\s+[a-z-]+="[^"]*")*)\s*/?>~',
+			static function ( array $m ): string {
+				preg_match_all( '~[a-z-]+="[^"]*"~', $m[2], $attrs );
+				sort( $attrs[0] );
+				return '<' . $m[1] . ( array() === $attrs[0] ? '' : ' ' . implode( ' ', $attrs[0] ) ) . '>';
+			},
+			$html
+		);
+	}
+
 	public function test_markdown_output_survives_wp_kses_post_unchanged(): void {
 		$markup = Markdown::to_blocks( (string) file_get_contents( __DIR__ . '/../fixtures/whole-document.md' ) );
-		// kses writes a void element's closing slash as ` />`; core's own editor saves `/>`.
-		// Both spellings are equivalent HTML, so only that spacing may differ.
-		$expected = preg_replace( '~(?<! )/>~', ' />', $markup );
-		$this->assertSame( $expected, wp_kses_post( $markup ) );
+		$this->assertSame( self::same_html( $markup ), self::same_html( wp_kses_post( $markup ) ) );
 	}
 
 	public function test_a_second_document_with_awkward_characters_survives_wp_kses_post(): void {
-		$markup   = Markdown::to_blocks(
+		$markup = Markdown::to_blocks(
 			"5. Fifth step, it's here\n6. Sixth with [gallery id=1]\n\n"
 			. "Read [more](https://example.com/p?a=1&b=2) now.\n\n"
 			. "![if a < b](https://example.com/c.png)\n"
 		);
-		// kses also zero-pads the numeric entity (`&#91;` becomes `&#091;`), the same character.
-		$expected = str_replace( '&#91;', '&#091;', preg_replace( '~(?<! )/>~', ' />', $markup ) );
 		$this->assertStringContainsString( '<ol start="5"', $markup );
 		$this->assertStringContainsString( '&#91;gallery', $markup );
 		$this->assertStringContainsString( 'alt="if a &lt; b"', $markup );
-		$this->assertSame( $expected, wp_kses_post( $markup ) );
+		$this->assertSame( self::same_html( $markup ), self::same_html( wp_kses_post( $markup ) ) );
 	}
 }

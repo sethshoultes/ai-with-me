@@ -25,6 +25,13 @@
 		root.querySelectorAll( '[data-aiwm-name]' ).forEach( function ( el ) {
 			el.textContent = button.getAttribute( 'data-aiwm-label' );
 		} );
+		// What the picked app's steps page has ready to copy: its Client ID too when the card has one for it (#276).
+		var hasId = Array.prototype.some.call( root.querySelectorAll( '.aiwm-client-id' ), function ( el ) {
+			return el.getAttribute( 'data-app' ) === app;
+		} );
+		root.querySelectorAll( '[data-aiwm-copyable]' ).forEach( function ( el ) {
+			el.textContent = el.getAttribute( hasId ? 'data-with-id' : 'data-plain' );
+		} );
 	}
 
 	// Says Copied only once the browser has copied; a refused or missing copy leaves the label alone.
@@ -54,12 +61,7 @@
 		if ( ! t ) {
 			return;
 		}
-		if ( t.hasAttribute( 'data-aiwm-reconnect' ) ) {
-			var pill = document.querySelector( '[data-aiwm-pick="' + t.getAttribute( 'data-aiwm-reconnect' ) + '"]' );
-			if ( pill ) {
-				pick( pill );
-			}
-		} else if ( t.hasAttribute( 'data-aiwm-pick' ) ) {
+		if ( t.hasAttribute( 'data-aiwm-pick' ) ) {
 			e.preventDefault(); // A link pill still works without this script.
 			pick( t );
 		} else if ( t.hasAttribute( 'data-aiwm-copy' ) ) {
@@ -72,15 +74,36 @@
 		}
 	} );
 
-	// Disconnect asks first, in words that say how many connections go.
-	document.addEventListener( 'submit', function ( e ) {
-		var ask = e.target.getAttribute( 'data-aiwm-confirm' );
-		if ( ask && ! window.confirm( ask ) ) {
-			e.preventDefault();
+	// The app pills are a tablist: the arrow keys, Home and End move to a pill and pick it, as a tablist should, so a
+	// keyboard or an assistive tool that moves between tabs changes the steps too, not only a click.
+	document.addEventListener( 'keydown', function ( e ) {
+		var tab = e.target.closest( 'button[role="tab"][data-aiwm-pick]' );
+		var keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: 'first', End: 'last' };
+		if ( ! tab || ! ( e.key in keys ) ) {
+			return;
 		}
+		var tabs = Array.prototype.slice.call( tab.closest( '[role="tablist"]' ).querySelectorAll( 'button[role="tab"]' ) );
+		var i = tabs.indexOf( tab ), step = keys[ e.key ];
+		var next = 'first' === step ? tabs[ 0 ] : 'last' === step ? tabs[ tabs.length - 1 ] : tabs[ ( i + step + tabs.length ) % tabs.length ];
+		e.preventDefault();
+		next.focus();
+		pick( next );
 	} );
 
 	openTarget( window.location.hash );
+
+	// On a narrow screen the tabs scroll sideways: bring the open one into view.
+	var openTab = document.querySelector( '.aiwm-tab[aria-current="page"]' );
+	if ( openTab ) {
+		openTab.scrollIntoView( { block: 'nearest', inline: 'center' } );
+	}
+
+	// A Reconnect link opens the Connect tab with ?app=<slug>: pick that app's pill.
+	var asked = new URLSearchParams( window.location.search ).get( 'app' );
+	var askedPill = asked ? document.querySelector( '[data-aiwm-pick="' + CSS.escape( asked ) + '"]' ) : null;
+	if ( askedPill ) {
+		pick( askedPill );
+	}
 
 	// May do and Can see save when they change, with the same form and nonce a click on Save would send.
 	document.addEventListener( 'change', function ( e ) {

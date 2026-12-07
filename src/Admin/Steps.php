@@ -10,6 +10,7 @@ namespace AIWithMe\Admin;
 
 use AIWithMe\Http\Reply;
 use AIWithMe\Mcp\Server;
+use AIWithMe\OAuth\Clients;
 use AIWithMe\OAuth\Metadata;
 use AIWithMe\Plugin;
 
@@ -23,11 +24,11 @@ final class Steps {
 	private const FALLBACK = 'other';
 
 	/**
-	 * Slug => name, A to Z with Other last, the three steps, the one-line hint the first-run page shows (null: not on that page), and an
-	 * optional note shown under the steps. A step that only works on the web says "(on the web)"; `text` in backticks
+	 * Slug => name, A to Z with Other last, the three steps, the one-line hint the first-run page shows, and an optional
+	 * note shown under the steps. A step that only works on the web says "(on the web)"; `text` in backticks
 	 * shows as code.
 	 *
-	 * @return array<string,array{name:string,steps:list<string>,hint:?string,note?:string}>
+	 * @return array<string,array{name:string,steps:list<string>,hint:string,note?:string}>
 	 */
 	public static function apps(): array {
 		$paste = __( 'Paste the address below.', 'ai-with-me' );
@@ -48,32 +49,33 @@ final class Steps {
 				'name'  => 'Claude Code',
 				/* translators: %s: the connector address. */
 				'steps' => array( sprintf( __( 'In your terminal run: claude mcp add --transport http aiwm %s', 'ai-with-me' ), Server::url() ), __( 'Run /mcp in Claude Code and pick aiwm.', 'ai-with-me' ), $allow ),
-				'hint'  => null,
+				'hint'  => __( 'In your terminal: claude mcp add --transport http aiwm, then this address. Then run /mcp in Claude Code.', 'ai-with-me' ),
 				'note'  => __( "Anthropic's coding tool, in a terminal.", 'ai-with-me' ),
 			),
 			'codex'       => array(
 				'name'  => 'Codex',
 				/* translators: %s: the connector address. */
 				'steps' => array( sprintf( __( 'In a terminal, run: `codex mcp add ai-with-me --url %s`', 'ai-with-me' ), Server::url() ), __( "Run `codex mcp login ai-with-me`. A browser opens this site: sign in and you'll see an Allow screen.", 'ai-with-me' ), __( 'Pick what Codex may do. Done.', 'ai-with-me' ) ),
-				'hint'  => null,
+				'hint'  => __( 'In a terminal: codex mcp add ai-with-me --url, then this address. Then run codex mcp login ai-with-me.', 'ai-with-me' ),
 				'note'  => __( "OpenAI's coding tool, in a terminal.", 'ai-with-me' ),
 			),
 			'gemini'      => array(
 				'name'  => 'Gemini',
 				'steps' => array( __( 'On gemini.google.com, open Apps, then add a custom app with the address below.', 'ai-with-me' ), $allow, __( 'Pick what Gemini may do. Done.', 'ai-with-me' ) ),
-				'hint'  => null,
+				'hint'  => __( 'On gemini.google.com: Apps, then add a custom app with this address.', 'ai-with-me' ),
 				'note'  => __( 'Web only; then it works in the Gemini phone app.', 'ai-with-me' ),
 			),
 			'grok'        => array(
 				'name'  => 'Grok',
 				'steps' => array( __( 'On grok.com (on the web), open Connectors, then New Connector, then Custom.', 'ai-with-me' ), $paste, $allow ),
-				'hint'  => null,
+				'hint'  => __( 'On grok.com: Connectors, then New Connector, then Custom.', 'ai-with-me' ),
 			),
 			'muse'        => array(
-				'name'  => 'Muse',
+				'name'      => 'Muse',
 				/* translators: %s: the connector address. */
-				'steps' => array( sprintf( __( 'In Muse, ask: "Create a custom connector for %s"', 'ai-with-me' ), Server::url() ), __( "Muse opens this site: sign in and you'll see an Allow screen.", 'ai-with-me' ), __( 'Pick what Muse may do. Done.', 'ai-with-me' ) ),
-				'hint'  => __( 'Connectors, then Add custom connector.', 'ai-with-me' ),
+				'steps'     => array( sprintf( __( 'In Muse, ask: "Create a custom connector for %s"', 'ai-with-me' ), Server::url() ), __( "Muse opens this site: sign in and you'll see an Allow screen.", 'ai-with-me' ), __( 'Pick what Muse may do. Done.', 'ai-with-me' ) ),
+				'hint'      => __( "Muse is Meta's AI app. In it: Connectors, then Add custom connector.", 'ai-with-me' ),
+				'callbacks' => array( \AIWithMe\OAuth\Redirects::MUSE ),
 			),
 			'other'       => array(
 				'name'  => __( 'Other', 'ai-with-me' ),
@@ -140,6 +142,7 @@ final class Steps {
 		$app   = isset( $apps[ $app ] ) ? $app : self::FALLBACK;
 		$pills = '';
 		$steps = '';
+		$ids   = '';
 		foreach ( $apps as $slug => $one ) {
 			$pills .= sprintf(
 				'<a class="aiwm-pill" href="%s" data-aiwm-pick="%s" data-aiwm-label="%s"%s>%s</a>',
@@ -154,19 +157,24 @@ final class Steps {
 				$steps .= '<li>' . self::step( $step ) . '</li>';
 			}
 			$steps .= '</ol>' . self::note( $slug, $slug === $app );
+			$ids   .= self::client_id( $slug, $slug === $app );
 		}
-		$host  = (string) wp_parse_url( home_url(), PHP_URL_HOST );
-		$asset = static fn( string $file ): string => esc_url( plugins_url( 'assets/' . $file, Plugin::FILE ) . '?ver=' . Plugin::VERSION );
-		// phpcs:disable WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet, WordPress.WP.EnqueuedResources.NonEnqueuedScript -- a standalone page served before WordPress builds its template, so there is no wp_head to enqueue into.
-		$page = sprintf(
-			'<!DOCTYPE html><html lang="%1$s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>%2$s</title><link rel="stylesheet" href="%3$s"><script src="%4$s" defer></script></head>'
-			. '<body class="aiwm-phone"><main class="aiwm aiwm-steps-page" data-aiwm-picker><h1>%5$s</h1><nav class="aiwm-pills" aria-label="%6$s">%7$s</nav>%8$s'
-			. '<div class="aiwm-address-block"><p class="aiwm-address-text" id="aiwm-addr">%9$s</p><button type="button" class="aiwm-primary" data-aiwm-copy="%10$s" data-aiwm-copied="%11$s">%12$s</button></div></main></body></html>',
+		$host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+		// A standalone page served before WordPress builds its template, so there is no wp_head: WordPress prints the handles here.
+		wp_register_style( 'aiwm-admin', plugins_url( 'assets/admin.css', Plugin::FILE ), array(), Plugin::VERSION );
+		wp_register_script( 'aiwm-admin', plugins_url( 'assets/admin.js', Plugin::FILE ), array(), Plugin::VERSION, array( 'strategy' => 'defer' ) );
+		ob_start();
+		wp_print_styles( 'aiwm-admin' );
+		wp_print_scripts( 'aiwm-admin' );
+		$assets = (string) ob_get_clean();
+		return sprintf(
+			'<!DOCTYPE html><html lang="%1$s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>%2$s</title>%3$s</head>'
+			. '<body class="aiwm-phone"><main class="aiwm aiwm-steps-page" data-aiwm-picker><h1>%4$s</h1><nav class="aiwm-pills" aria-label="%5$s">%6$s</nav>%7$s'
+			. '<div class="aiwm-address-block"><p class="aiwm-address-text" id="aiwm-addr">%8$s</p><button type="button" class="aiwm-primary" data-aiwm-copy="%9$s" data-aiwm-copied="%10$s">%11$s</button></div>%12$s</main></body></html>',
 			esc_attr( get_bloginfo( 'language' ) ),
 			/* translators: 1: an AI app's name, 2: this site's address without https://. */
 			esc_html( sprintf( __( 'Connect %1$s to %2$s', 'ai-with-me' ), $apps[ $app ]['name'], $host ) ),
-			$asset( 'admin.css' ),
-			$asset( 'admin.js' ),
+			$assets,
 			/* translators: 1: an AI app's name, 2: this site's address without https://. */
 			sprintf( esc_html__( 'Connect %1$s to %2$s', 'ai-with-me' ), '<span data-aiwm-name>' . esc_html( $apps[ $app ]['name'] ) . '</span>', esc_html( $host ) ),
 			esc_attr__( 'AI app', 'ai-with-me' ),
@@ -175,10 +183,9 @@ final class Steps {
 			esc_html( Server::url() ),
 			esc_attr( Server::url() ),
 			esc_attr__( 'Copied', 'ai-with-me' ),
-			esc_html__( 'Copy', 'ai-with-me' )
+			esc_html__( 'Copy', 'ai-with-me' ),
+			$ids
 		);
-		// phpcs:enable WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet, WordPress.WP.EnqueuedResources.NonEnqueuedScript
-		return $page;
 	}
 
 	/** One step, escaped, with `text` in backticks as code. */
@@ -190,6 +197,15 @@ final class Steps {
 	public static function note( string $slug, bool $shown ): string {
 		$note = self::apps()[ $slug ]['note'] ?? '';
 		return '' === $note ? '' : sprintf( '<p class="aiwm-step-note" data-app="%s"%s>%s</p>', esc_attr( $slug ), $shown ? '' : ' hidden', esc_html( $note ) );
+	}
+
+	/** $slug's Client ID line (Muse message 62), hidden unless $shown; '' when none. Only the signed-in Connect card $make s it. */
+	public static function client_id( string $slug, bool $shown, bool $make = false ): string {
+		$app = self::apps()[ $slug ];
+		$id  = isset( $app['callbacks'] ) ? Clients::site_client( $app['name'], $app['callbacks'], $make ) : null;
+		/* translators: %s: an AI app's name. */
+		$ask = sprintf( __( 'If %s on your phone asks for a Client ID, use this:', 'ai-with-me' ), $app['name'] );
+		return null === $id ? '' : sprintf( '<p class="aiwm-client-id" data-app="%1$s"%2$s>%3$s <code>%4$s</code> <button type="button" class="aiwm-link" data-aiwm-copy="%4$s" data-aiwm-copied="%5$s" aria-label="%6$s">%7$s</button></p>', esc_attr( $slug ), $shown ? '' : ' hidden', esc_html( $ask ), esc_attr( $id ), esc_attr__( 'Copied', 'ai-with-me' ), esc_attr__( 'Copy Client ID', 'ai-with-me' ), esc_html__( 'Copy', 'ai-with-me' ) );
 	}
 
 	/** The connector address, as text that wraps so the whole of it shows, and a Copy button. */

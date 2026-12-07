@@ -175,6 +175,23 @@ class ClientsTest extends WP_UnitTestCase {
 			array( 'https://chatgpt.com/connector_platform_oauth_redirect/', false ),
 			array( 'https://agent.meta.ai/api/hatch/oauth/callback', true ),
 			array( 'https://agent.meta.ai/api/hatch/oauth/callback/x', false ),
+			// AI With Me's phone app, exactly; nothing near it.
+			array( 'https://mcp.ai-with-me.com/app/wp', true ),
+			array( 'https://MCP.AI-WITH-ME.COM/app/wp', true ), // a host is case-blind, as for every exact callback
+			array( 'https://mcp.ai-with-me.com/APP/wp', false ),
+			array( 'https://mcp.ai-with-me.com/app/wp/', false ),
+			array( 'https://mcp.ai-with-me.com/app/wpx', false ),
+			array( 'https://mcp.ai-with-me.com/app/', false ),
+			array( 'https://mcp.ai-with-me.com/app/other', false ),
+			array( 'https://mcp.ai-with-me.com/app/wp?x=1', false ),
+			array( 'https://mcp.ai-with-me.com:8443/app/wp', false ),
+			array( 'http://mcp.ai-with-me.com/app/wp', false ),
+			array( 'https://evil.mcp.ai-with-me.com/app/wp', false ),
+			array( 'https://ai-with-me.com/app/wp', false ),
+			array( 'https://mcp.ai-with-me.com.evil.example/app/wp', false ),
+			array( 'https://evil.example/app/wp', false ),
+			array( 'https://mcp.ai-with-me.com/app/%77p', false ), // a percent-encoded path, even one that decodes to the callback
+			array( 'https://mcp.ai-with-me.com/app%2Fwp', false ),
 			array( 'https://chatgpt.com/connector_platform_oauth_redirect?x=1', false ),
 			array( 'https://chatgpt.com/other', false ),
 			array( 'http://localhost:6274/cb', true ),
@@ -499,8 +516,28 @@ class ClientsTest extends WP_UnitTestCase {
 				'autoload'     => 'off',
 			)
 		); // phpcs:ignore WordPress.DB
+		$wpdb->insert(
+			$wpdb->options,
+			array(
+				'option_name'  => 'aiwm_rl_register_notawindow',
+				'option_value' => '1',
+				'autoload'     => 'off',
+			)
+		); // phpcs:ignore WordPress.DB
+		$sent  = array();
+		$watch = function ( string $q ) use ( &$sent ): string {
+			$sent[] = $q;
+			return $q;
+		};
+		add_filter( 'query', $watch );
 		$this->assertSame( 1, RateLimit::purge() );
+		remove_filter( 'query', $watch );
 		$this->assertSame( '60', $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $row ) ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( '1', $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, 'aiwm_rl_register_notawindow' ) ), 'a name with no window end stays' ); // phpcs:ignore WordPress.DB
+		// no MySQL-only function, so the daily purge runs on SQLite WordPress too (#162)
+		foreach ( $sent as $q ) {
+			$this->assertDoesNotMatchRegularExpression( '/SUBSTRING_INDEX|\bREGEXP\b/i', $q );
+		}
 	}
 
 	public function test_a_cached_cimd_client_has_its_redirects_checked_again(): void {
@@ -670,6 +707,32 @@ class ClientsTest extends WP_UnitTestCase {
 		$this->assertNull( Clients::find( self::CIMD_URL, true ) );
 		$this->assertNull( $this->row( self::CIMD_URL ) );
 		$this->assertSame( 1, $this->http_calls, 'a refusal is cached' );
+	}
+
+	/** The phone app's own client document, as mcp.ai-with-me.com serves it, resolves; the same document with a near-miss callback does not. */
+	public function test_the_phone_apps_cimd_client_resolves_and_a_near_miss_is_refused(): void {
+		$phone = 'https://mcp.ai-with-me.com/app/client.json';
+		$doc   = array(
+			'client_id'                  => $phone,
+			'client_name'                => 'AI With Me for phone',
+			'redirect_uris'              => array( 'https://mcp.ai-with-me.com/app/wp' ),
+			'token_endpoint_auth_method' => 'none',
+			'grant_types'                => array( 'authorization_code', 'refresh_token' ),
+			'response_types'             => array( 'code' ),
+		);
+		$this->serve( $phone, $doc );
+		$c = Cimd::resolve( $phone );
+		$this->assertIsArray( $c, is_wp_error( $c ) ? $c->get_error_code() : '' );
+		$this->assertSame( array( 'https://mcp.ai-with-me.com/app/wp' ), $c['redirect_uris'] );
+		$this->assertSame( 'AI With Me for phone', $c['client_name'] );
+
+		foreach ( array( 'https://mcp.ai-with-me.com/app/other', 'http://mcp.ai-with-me.com/app/wp', 'https://evil.example/app/wp' ) as $near ) {
+			delete_transient( 'aiwm_cimd_' . md5( $phone ) );
+			$this->serve( $phone, array( 'redirect_uris' => array( $near ) ) + $doc );
+			$r = Cimd::resolve( $phone );
+			$this->assertWPError( $r, $near );
+			$this->assertSame( 'invalid_redirect_uri', $r->get_error_code(), $near );
+		}
 	}
 
 	public function test_cimd_with_disallowed_redirect_is_refused(): void {

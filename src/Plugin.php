@@ -10,6 +10,7 @@ namespace AIWithMe;
 use AIWithMe\Abilities\Media;
 use AIWithMe\Abilities\Posts;
 use AIWithMe\Abilities\Publish;
+use AIWithMe\Abilities\Settings;
 use AIWithMe\Abilities\SiteInfo;
 use AIWithMe\Abilities\Terms;
 use AIWithMe\Abilities\Write;
@@ -35,7 +36,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.4.4';
+	public const VERSION = '0.4.13';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */
@@ -89,10 +90,13 @@ final class Plugin {
 
 	/** Core's default features, registered through the same contract an add-on uses. */
 	public static function default_features(): array {
-		$can  = array(
+		$can   = array(
 			'permission_callback' => static fn() => current_user_can( 'edit_posts' ),
 		);
-		$base = array(
+		$admin = array(
+			'permission_callback' => static fn() => current_user_can( 'manage_options' ),
+		);
+		$base  = array(
 			'contract'   => Features::CONTRACT,
 			'tools_file' => self::tools_file_path(),
 		);
@@ -138,10 +142,21 @@ final class Plugin {
 			$base + array(
 				'id'      => 'publish',
 				'label'   => __( 'Publishing', 'ai-with-me' ),
-				'consent' => __( 'Publish, schedule and unpublish your own posts. Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish next to the app. Every post it publishes is listed with an undo.', 'ai-with-me' ),
+				'consent' => __( 'Publish, schedule and unpublish your own posts. Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. Every post it publishes is listed with an undo.', 'ai-with-me' ),
 				'tools'   => array(
 					Publish::PUBLISH_NAME   => array( 'execute_callback' => array( Publish::class, 'publish' ) ) + $can,
 					Publish::UNPUBLISH_NAME => array( 'execute_callback' => array( Publish::class, 'unpublish' ) ) + $can,
+				),
+			),
+			// Off until an administrator switches it on, and never offered at connect (Features::listed()) (#177).
+			$base + array(
+				'id'         => 'settings',
+				'label'      => __( 'Changing settings', 'ai-with-me' ),
+				'consent'    => __( 'Switch AI With Me\'s own settings off. Only for an app that acts as an administrator, once its person turns that on next to the app. Every change is listed with an undo.', 'ai-with-me' ),
+				'default_on' => false,
+				'tools'      => array(
+					Settings::GET_NAME    => array( 'execute_callback' => array( Settings::class, 'get' ) ) + $admin,
+					Settings::UPDATE_NAME => array( 'execute_callback' => array( Settings::class, 'update' ) ) + $admin,
 				),
 			),
 		);
@@ -176,6 +191,7 @@ final class Plugin {
 		Clients::prune();
 		RateLimit::purge();
 		Publish::purge();
+		Settings::purge();
 	}
 
 	/** Admin notice for a plugin that got activated on multisite some other way. */

@@ -26,7 +26,7 @@ final class Ceiling {
 	/** What the Allow screen preselects, when the person's own role reaches it and they chose no default. */
 	public const SUGGESTED = 'author';
 
-	/** User meta: the ceiling the person chose on the Connect card for the Allow screen to preselect. */
+	/** User meta: the ceiling the person last chose on the Allow screen, which the next one preselects (#228). */
 	public const DEFAULT_META = 'aiwm_allow_default';
 
 	/** @var array{user_id: int, grant_id: int, caps: array<string,true>}|null The ceiling of this request's connection. */

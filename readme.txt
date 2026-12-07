@@ -2,9 +2,9 @@
 Contributors: sethshoultes
 Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.4
+Stable tag: 0.4.13
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -41,7 +41,7 @@ AI apps that let you add your own connector. Your site needs a public https addr
 
 == Installation ==
 
-1. Install and activate the MCP Adapter plugin, which AI With Me needs. Then install and activate AI With Me. WordPress won't activate AI With Me until the adapter is active.
+1. Install and activate the MCP Adapter plugin, which AI With Me needs. Then install and activate AI With Me. WordPress won't activate AI With Me until the adapter is active. AI With Me runs its own MCP server on the adapter, so it turns off the adapter's default server, which it doesn't use.
 2. Go to **AI With Me** and copy the address with the Copy button.
 3. In your AI app, add a custom connector and paste that address.
 4. The app sends you to your own site. Sign in if you aren't already, check the app's name and where it sends you back, and press **Allow**. Only allow it if you just started connecting an AI app yourself.
@@ -89,15 +89,31 @@ Go to **Tools > Site Health**. AI With Me adds two checks there. They tell you i
 
 It keeps a list of the apps you connected, the sign-ins you allowed, and short-lived sign-in records, and, by default, the records of add-ons that store something, such as Memory's notes, all in tables of its own on your site. Deleting the plugin removes those tables and its settings. Your posts and images stay. If you choose a storage add-on for a feature, that add-on keeps its records where it says, and deleting AI With Me does not remove them.
 
+== Screenshots ==
+
+1. Connect an AI app: pick your app, copy your site's address and paste it into the app.
+2. The Allow screen, on your own site: check the app's name and what it may do before you allow it.
+3. Your AI apps: what each connected app may do on your site, and Disconnect.
+4. A draft your AI app left, waiting for you to review and publish.
+
 == External services ==
 
-AI With Me contacts other web addresses only in the cases below. It never sends your posts, your visitors' details or anything from your database. Each request names the plugin and its version, and never your site's address.
+AI With Me works with outside services only in the cases below, and only after someone signed in to your site acts. The plugin itself never sends your posts, your visitors' details or anything from your database to anyone. Each request it makes names the plugin and its version, and never your site's address.
 
-**An app's connection details.** When an app identifies itself with a web address instead of registering, the plugin fetches that one address, after you have signed in on your site, to read the app's name and where it may send you back. Like any web request, this shows your server's IP address. Nothing else about your site is sent. The answer is limited to 5 KB. The plugin makes at most 10 of these requests per signed-in person every 10 minutes, and 100 an hour for the whole site, and keeps a good answer for an hour.
+**The AI app you connect.** When you press Allow on your site, your browser goes back to the app with a one-time code, and the app trades it with your site for a key. From then on the app reads and writes on your site, through your site's own address, within what you allowed: the posts, pages and drafts you let it see and change, and, if you add the Memory add-on, the notes you let it see. What the app does with them is up to its maker. The apps the plugin knows by name, and where your browser goes back to:
+
+* ChatGPT, by OpenAI (chatgpt.com). [Terms of use](https://openai.com/policies/terms-of-use/), [privacy policy](https://openai.com/policies/privacy-policy/).
+* Claude, by Anthropic (claude.ai, claude.com). [Terms](https://www.anthropic.com/legal/consumer-terms), [privacy policy](https://www.anthropic.com/legal/privacy).
+* Muse, by Meta (agent.meta.ai). [Meta AI terms](https://www.facebook.com/legal/ai-terms), [privacy policy](https://www.facebook.com/privacy/policy/).
+* The AI With Me phone app, by us (mcp.ai-with-me.com). [Privacy policy](https://ai-with-me.com/privacy/).
+
+Any other app you connect, such as Claude Code or Codex on your own computer, comes back to your own computer, or to the address the app gave when it connected.
+
+**An app's connection details.** When an app identifies itself with a web address instead of registering, the plugin fetches that one address, after you have signed in on your site, to read the app's name and where it may send you back. The AI With Me phone app is one of these: its details are at https://mcp.ai-with-me.com/app/client.json. Like any web request, this shows your server's IP address. Nothing else about your site is sent. The answer is limited to 5 KB. The plugin makes at most 10 of these requests per signed-in person every 10 minutes, and 100 an hour for the whole site, and keeps a good answer for an hour.
 
 **An image's address.** When your AI app asks it to add an image from a web address, the plugin downloads that one address from your server. It accepts only JPEG, PNG, GIF and WebP images, up to 10 MB, and gives up after 10 seconds. Like any web request, this shows your server's IP address. Nothing else about your site is sent.
 
-Those addresses are chosen by your AI app and not by us. The plugin needs no account.
+The addresses in these two cases are chosen by your AI app and not by us. The plugin needs no account.
 
 **Update checks.** About twice a day, the plugin asks ai-with-me.com for its newest version, and it downloads the new version from there when you update. An add-on we publish asks for its own updates the same way. Like any web request, this shows your server's IP address. Nothing else is sent.
 
@@ -125,6 +141,65 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.13 =
+* Connect an AI app lists every app the first time you open it: ChatGPT, Claude, Claude Code, Codex, Gemini, Grok, Muse and Other, each with a one-line hint. Before, it showed only four.
+* The Allow screen and the phone steps page load their styles and scripts the way WordPress expects.
+* Uninstalling AI With Me also removes what each person last picked on the Allow screen.
+
+= 0.4.12 =
+* Publishing stays off for a newly connected app until you press "Let it publish" under Your AI apps, as the Allow screen says. Changing what an app may do never switches it on. If 0.4.11 switched an app's publishing on when you pressed Allow, this update switches it off. If you switched it on yourself, it stays on.
+* Without the Memory add-on, the Memory tab says notes need it, links to it, and says to connect your app again once Memory is switched on.
+* On Connect, the QR code's caption says when the steps page also has a Client ID ready to copy, and it no longer leaves its last word alone on a line.
+* The "Changing settings" row and the Allow screen now say an app can switch AI With Me's own settings off, using the same word as the row and the Settings tab.
+* Memory is one tab. With the Memory add-on, its team notes, skills and site changes are on the Memory tab, after your own notes. There's no separate Site memory tab.
+
+= 0.4.11 =
+* Each note under Memory says which app saved it, and says so when that app is no longer connected.
+* The Features tab is now called Settings. Its switch for AI With Me's own settings is called Changing settings, and its button is Save settings.
+* On Connect, the QR code's caption names the app you picked, and the app tabs change with the arrow keys, Home and End, as well as a click.
+* Under Your AI apps, an app that signed in through Agent sign-in says so on its row, after the person it acts as.
+* On a site that runs on SQLite, the More tab now says so, and says AI With Me works with SQLite as it does with MySQL and MariaDB.
+
+= 0.4.10 =
+* "Connected <date and time>" on each row under Your AI apps wraps like "Last used", so it never runs into the May do column.
+
+= 0.4.9 =
+* A row under Your AI apps that someone else connected says whose it is and who can reconnect it, by name: "Connected by Sam Lee. Only Sam Lee can reconnect it." Your own rows keep their Reconnect button.
+* Your AI apps says why an app acts as someone: "Acts as: an app works as the person who connected it, so it can do only what they can."
+* Every date on AI With Me's screens has one format, in your site's time zone, with the time and the zone named: Connected, Last used, notes, and the lists under More.
+* Features says why Settings starts off: "Off until you tick it. Then, under Your AI apps, an administrator can let their own app switch AI With Me's features off."
+
+= 0.4.8 =
+* Muse's phone app can connect: your site now answers at /.well-known/poppy.json, where Muse looks before it signs in, instead of asking you for a Client ID.
+* If Muse on your phone still asks for a Client ID, Connect an AI app gives you one to copy, below the address. So does the phone page its QR code opens.
+* Each of your own rows under Your AI apps has Reconnect next to Disconnect. A row missing tools still says "Reconnect to add …".
+* An app that may publish has "Stop publishing", for its own person or an administrator. "Let it publish" and "Stop publishing" each ask on the page first.
+* Disconnect says what stays and how to come back: "Your notes stay. To connect again, use AI With Me in the app, or Connect an AI app."
+* Every row says when it connected, and a note's date shows its time and time zone.
+
+= 0.4.7 =
+* Reconnect ends that app's connection, after asking on the page. Use AI With Me in the app and sign in again: the Allow screen lets you choose what it may do and which notes it sees. Only the person the app acts as can reconnect it.
+* The Allow screen is the one place an app's access is chosen. Connect an AI app no longer shows role cards, and the next Allow screen starts from your last choice.
+* Disconnect, Reconnect, Let it change settings and Undo ask their question on the page, not in a browser dialog, so they work with JavaScript off and in an AI's own browser.
+* An app with several connections shows Reconnect once, on its newest row. Acts as says "you" for your own apps.
+* On a new site, the Memory tab says "No notes yet." instead of "Your notes cannot be listed here."
+* While a sign-in problem shows on the first screen, the line under it says "Fix the sign-in problem above first: no app can connect until then."
+* The first-run picker says what Muse is: "Muse is Meta's AI app. In it: Connectors, then Add custom connector."
+
+= 0.4.6 =
+* The AI With Me page is in tabs, one per area: Connect an AI app, Your AI apps, Memory, Features and More, plus Site memory with the Memory add-on. Each tab has its own address and works without JavaScript. Connect opens first until you have an app.
+* An app that acts as an administrator can switch AI With Me's own features off for you, once you turn that on next to the app under Your AI apps. It can never switch anything on, or touch publishing, other plugins or your settings, and every change is listed under More with an Undo.
+* An AI agent's own connections, made through Agent sign-in, are marked as from outside, so they can never be given that switch or see its tools.
+* AI With Me now works on WordPress sites that run on SQLite, such as WordPress Playground, as well as on MySQL and MariaDB.
+* Your AI apps says who each app acts as by name and role, for example "Acts as aiwmadmin (Administrator)".
+* Reconnect names the tools it adds, for example "Reconnect to add Site info and Set post terms".
+* When Author is picked for you, its card says it is the lowest role that writes, with publishing off until you turn it on.
+* When AI apps can't find how to sign in to your site, the Connect an AI app tab says so, and "How to fix it" gives the fix, including the one for CloudPanel.
+* On the Plugins screen, AI With Me says what it does and links to Connect an AI app.
+* Under Your AI apps, a row without a switch says why: "Can't publish yet: only <person> can let it publish." on someone else's app, and for the settings switch, who can turn it on.
+* Under More, "Undo a settings change by an AI" is always there for an administrator, and says "No changes yet" until an app changes something.
+* The Memory tab counts your own notes and says that team notes and skills are counted in Site memory. Learn more says where your notes are kept, and mentions GitHub only once that add-on is active.
 
 = 0.4.4 =
 * Your AI apps explains itself to someone with no apps of their own: what Acts as means, who sees Let it publish, which rows can use notes, which tools a Reconnect adds, and what Undo lists. The preselected Author card no longer promises publishing.
@@ -177,7 +252,6 @@ Replace the example address with the addresses your proxy connects from. Tools >
 * When your AI app is refused a change to a published post, it now gets the post's edit link to pass on to you.
 * A category or tag list the plugin could not read is now left out, instead of answered as empty.
 * Adds the storage that add-ons such as Memory use, and lets an administrator choose where each add-on keeps it.
-* Add-ons we publish can now update through the same signed update check as AI With Me.
 
 = 0.1.1 =
 * Requests to other web addresses name the plugin and its version, and never your site's address.

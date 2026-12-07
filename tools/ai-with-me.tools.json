@@ -5,7 +5,8 @@
 		"drafts",
 		"images",
 		"terms",
-		"publish"
+		"publish",
+		"settings"
 	],
 	"tools": [
 		{
@@ -1030,6 +1031,106 @@
 			"annotations": {
 				"readonly": false,
 				"destructive": true,
+				"idempotent": true
+			}
+		},
+		{
+			"name": "ai-with-me/get-settings",
+			"feature": "settings",
+			"label": "Get settings",
+			"description": "Lists the AI With Me settings this app may change: core's own features, each with whether it is on and whether this app can change it. An app can only switch a feature off; why_not is on_by_hand for one already off, since switching it on is done in WordPress. Only for an app that acts as an administrator whose person turned settings on for it.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {}
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"settings": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"id": {
+									"type": "string"
+								},
+								"label": {
+									"type": "string"
+								},
+								"value": {
+									"type": "boolean"
+								},
+								"can_change": {
+									"type": "boolean"
+								},
+								"why_not": {
+									"type": [
+										"string",
+										"null"
+									]
+								}
+							}
+						}
+					}
+				}
+			},
+			"annotations": {
+				"readonly": true,
+				"destructive": false,
+				"idempotent": true
+			}
+		},
+		{
+			"name": "ai-with-me/update-setting",
+			"feature": "settings",
+			"label": "Update setting",
+			"description": "Switches one of AI With Me's own features off, by its id from get-settings (for example feature:images) and value false. It can't switch a feature on, and can't change publishing or this setting itself. At most 20 changes an hour on the site. Each change is listed in WordPress, under AI With Me, with an undo, and the answer's undo_id names it.",
+			"input_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"value": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"id",
+					"value"
+				]
+			},
+			"output_schema": {
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"from": {
+						"type": "boolean"
+					},
+					"to": {
+						"type": "boolean"
+					},
+					"changed": {
+						"type": "boolean"
+					},
+					"undo_id": {
+						"type": [
+							"integer",
+							"null"
+						]
+					}
+				}
+			},
+			"annotations": {
+				"readonly": false,
+				"destructive": false,
 				"idempotent": true
 			}
 		}

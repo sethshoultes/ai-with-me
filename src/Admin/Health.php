@@ -132,6 +132,16 @@ final class Health {
 		);
 	}
 
+	/** The Connect tab's warning (#191): the discovery check, kept 10 minutes, shown only when apps can't find how to sign in. */
+	public static function connect_notice(): string {
+		$r = get_transient( 'aiwm_discovery' );
+		if ( ! is_array( $r ) ) {
+			$r = self::discovery();
+			set_transient( 'aiwm_discovery', $r, 10 * MINUTE_IN_SECONDS );
+		}
+		return 'critical' !== $r['status'] ? '' : '<div class="notice notice-error inline"><p><strong>' . esc_html( $r['label'] ) . '.</strong> ' . esc_html__( 'Connecting an app will wait until this is fixed.', 'ai-with-me' ) . '</p><details><summary>' . esc_html__( 'How to fix it', 'ai-with-me' ) . '</summary>' . $r['description'] . '</details></div>';
+	}
+
 	/** Loopback request arguments: no cookies, no redirects, a short timeout. */
 	private static function args( array $more ): array {
 		return $more + array(
