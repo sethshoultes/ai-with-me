@@ -8,7 +8,7 @@ set -euo pipefail
 # +22 for the AI Catalog (#152): the coding standard puts each keyed array value on its own line.
 # +187 core and +434 defaults for settings through the connection (#177): a sixth default feature (src/Abilities/Settings.php,
 # with its record and undo) and its gate in Connections, Features, Schema, Tokens, Menu and Consent.
-# +11 core for a first-timer's Connect (#188, #191, #192): the Connect tab warns, with Site Health's fix, when AI apps
+# +11 core for a first-timer's Connect (#188, #191, #192): the Your AI apps box warns, with Site Health's fix, when AI apps
 # can't find how to sign in (kept 10 minutes), and the plugin row links to Connect.
 # +9 core for a real Reconnect (#228): it ends that connection, after a confirm, so the app signs in again through the
 # Allow screen with memory; and Acts as names you, or the person with their login and role.
@@ -19,7 +19,9 @@ set -euo pipefail
 # Muse's callback, made once, never pruned, dropped by the last Disconnect all.
 # 7874: three lines on the Memory tab make each note say which app saved it and whether that
 # connection has ended, so a note's words and Your AI apps can't contradict each other.
-CORE_MAX=7874
+# 7934 (+60), the lead's ruling: feature contract 4's 16-field stores, the per-scope Stores::locked and client_id on the
+# connection, for the Tasks add-on; reviewed by Fable at 3d5b25cd, so not trimmed.
+CORE_MAX=7934
 DEFAULTS_MAX=2434
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 while [ "$#" -gt 0 ]; do

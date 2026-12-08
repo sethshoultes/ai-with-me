@@ -34,14 +34,17 @@ defined( 'ABSPATH' ) || exit;
 
 final class Features {
 
-	/** The contract version this core knows. Changed only by adding. 2 added the store (`store` in register()), 3 named stores (`stores`). */
-	public const CONTRACT = 3;
+	/** The contract version this core knows. Changed only by adding. 2 added the store (`store` in register()), 3 named stores (`stores`), 4 stores of up to 16 fields. */
+	public const CONTRACT = 4;
 
 	/** The first contract version whose features may declare a store. */
 	public const STORE_CONTRACT = 2;
 
 	/** The first contract version whose features may declare named stores beside their own. */
 	public const STORES_CONTRACT = 3;
+
+	/** The first contract version whose stores may declare more than Stores::NARROW_FIELDS fields. */
+	public const WIDE_STORE_CONTRACT = 4;
 
 	public const ACTION = 'aiwm_register_features';
 
@@ -192,6 +195,18 @@ final class Features {
 	}
 
 	/**
+	 * A store wider than Stores::NARROW_FIELDS from a feature written for a contract before 4: refused in words that say
+	 * what it needs, before the field count is read, so an older core's refusal and this one's never look alike.
+	 */
+	private static function wide( mixed $fields, int $contract ): ?string {
+		if ( ! is_array( $fields ) || count( $fields ) <= Stores::NARROW_FIELDS || $contract >= self::WIDE_STORE_CONTRACT ) {
+			return null;
+		}
+		/* translators: 1: the most fields before contract 4, 2: contract version. */
+		return sprintf( __( 'a store of more than %1$d fields needs contract version %2$d or later.', 'ai-with-me' ), Stores::NARROW_FIELDS, self::WIDE_STORE_CONTRACT );
+	}
+
+	/**
 	 * The first thing wrong with a feature's fields, or null.
 	 */
 	private static function invalid( array $feature, string $id, mixed $contract ): ?string {
@@ -212,9 +227,17 @@ final class Features {
 				/* translators: %d: contract version. */
 				return sprintf( __( 'a store needs contract version %d or later.', 'ai-with-me' ), self::STORE_CONTRACT );
 			}
-			$problem = Stores::problem( $feature['store'] );
+			$problem = self::wide( $feature['store'], $contract ) ?? Stores::problem( $feature['store'] );
 			if ( null !== $problem ) {
 				return $problem;
+			}
+		}
+		if ( array_key_exists( 'stores', $feature ) && is_array( $feature['stores'] ) ) {
+			foreach ( $feature['stores'] as $named ) {
+				$problem = self::wide( is_array( $named ) ? ( $named['fields'] ?? null ) : null, $contract );
+				if ( null !== $problem ) {
+					return $problem;
+				}
 			}
 		}
 		if ( array_key_exists( 'stores', $feature ) ) {

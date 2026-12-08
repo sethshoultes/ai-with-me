@@ -42,7 +42,7 @@ trait Aiwm_Feature_Fixtures {
 	}
 
 	/**
-	 * Registers and switches on a feature with the id `memory` (what Levels::holds_memory() looks for), its one tool
+	 * Registers and switches on a feature with the id `memory` (one of Levels::FEATURES), its one tool
 	 * acme/recall running $execute.
 	 */
 	private function memory_feature( ?Closure $execute = null ): void {
@@ -61,6 +61,20 @@ trait Aiwm_Feature_Fixtures {
 		);
 		$this->assertTrue( $this->add_feature( $feature ), implode( ' ', $this->new_problems() ) );
 		$this->switch_feature( 'memory', true );
+	}
+
+	/** Registers and switches on a feature with the id `tasks`, the other one Levels::FEATURES names, and no memory. */
+	private function tasks_feature(): void {
+		$feature = self::addon_feature(
+			array(
+				'id'         => 'tasks',
+				'label'      => 'Tasks',
+				'tools_file' => self::fixture( 'tasks.tools.json' ),
+				'tools'      => array( 'acme/add-task' => self::handlers() ),
+			)
+		);
+		$this->assertTrue( $this->add_feature( $feature ), implode( ' ', $this->new_problems() ) );
+		$this->switch_feature( 'tasks', true );
 	}
 
 	private static function handlers(): array {

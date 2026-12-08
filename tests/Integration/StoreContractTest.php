@@ -45,6 +45,25 @@ abstract class StoreContractTest extends WP_UnitTestCase {
 		return array_map( static fn( $r ) => $r->id, is_array( $records ) ? $records : iterator_to_array( $records, false ) );
 	}
 
+	/** Sixteen fields (contract 4): every one round-trips, and the sixteenth filters. */
+	public function test_a_sixteen_field_record_round_trips_and_its_last_field_filters(): void {
+		$fields = array();
+		foreach ( range( 1, 16 ) as $i ) {
+			$fields[ "f{$i}" ] = 16 === $i ? 'string' : ( 0 === $i % 3 ? 'int' : ( 0 === $i % 5 ? 'bool' : 'string' ) );
+		}
+		$class  = $this->provider();
+		$store  = new Checked( new $class( 'acme/acme.php|wide', $fields, false ), $fields );
+		$values = array();
+		foreach ( $fields as $name => $type ) {
+			$values[ $name ] = 'int' === $type ? 7 : ( 'bool' === $type ? true : "value of {$name}" );
+		}
+		$r = $this->record( 1, $values );
+		$this->assertTrue( $store->put( $r ) );
+		$this->assertSame( $values, $store->get( $r->id )->fields );
+		$this->assertSame( array( $r->id ), self::ids( $store->query( array( 'f16' => 'value of f16' ), 10 ) ) );
+		$this->assertSame( array(), self::ids( $store->query( array( 'f16' => 'something else' ), 10 ) ) );
+	}
+
 	public function test_put_get_round_trip_is_byte_exact(): void {
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'contributor' ) ) );
 		$body = "<script>alert(1)</script> C:\\path\\to a < b \"quoted\" 'single' é 漢字\n  indented";

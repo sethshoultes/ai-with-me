@@ -1,0 +1,1 @@
+{"version":1,"features":["tasks"],"tools":[{"name":"acme/add-task","feature":"tasks","label":"Add a task","description":"D","input_schema":{"type":"object","additionalProperties":false,"properties":{}},"output_schema":{"type":"object","additionalProperties":false,"properties":{}},"annotations":{"readonly":false,"destructive":false,"idempotent":false}}]}

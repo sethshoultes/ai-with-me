@@ -67,11 +67,13 @@ class SettingsTest extends WP_UnitTestCase {
 
 	/** Signs a connection in the way MCP sign-in does, or clears it. */
 	private static function sign_in( ?int $grant_id, string $app = 'Example App' ): void {
+		global $wpdb;
 		( new ReflectionProperty( BearerAuth::class, 'connection' ) )->setValue(
 			null,
 			null === $grant_id ? null : array(
 				'grant_id'    => $grant_id,
 				'client_name' => $app,
+				'client_id'   => (string) $wpdb->get_var( $wpdb->prepare( 'SELECT client_id FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $grant_id ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the grant's own client id, as sign-in sets it.
 			)
 		);
 	}

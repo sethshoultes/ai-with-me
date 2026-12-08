@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.13
+Stable tag: 0.4.14
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -105,7 +105,7 @@ AI With Me works with outside services only in the cases below, and only after s
 * ChatGPT, by OpenAI (chatgpt.com). [Terms of use](https://openai.com/policies/terms-of-use/), [privacy policy](https://openai.com/policies/privacy-policy/).
 * Claude, by Anthropic (claude.ai, claude.com). [Terms](https://www.anthropic.com/legal/consumer-terms), [privacy policy](https://www.anthropic.com/legal/privacy).
 * Muse, by Meta (agent.meta.ai). [Meta AI terms](https://www.facebook.com/legal/ai-terms), [privacy policy](https://www.facebook.com/privacy/policy/).
-* The AI With Me phone app, by us (mcp.ai-with-me.com). [Privacy policy](https://ai-with-me.com/privacy/).
+* The AI With Me phone app, by us (mcp.ai-with-me.com). [Terms of use](https://ai-with-me.com/terms/), [privacy policy](https://ai-with-me.com/privacy/).
 
 Any other app you connect, such as Claude Code or Codex on your own computer, comes back to your own computer, or to the address the app gave when it connected.
 
@@ -141,6 +141,14 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.14 =
+* Your AI apps is one box, the same as on ai-with-me.com: each app with what it may do, its Can see levels and where publishing stands. A button there brings you back to the app it changed.
+* The Memory tab shows your notes as a table, with the count in its heading; a row opens the whole note.
+* Add-ons can keep up to 16 fields on a record, and two changes to one record at once can't both land. The Tasks add-on needs this.
+* An app connected with Tasks and no Memory gets the note levels you pick on the Allow screen, so its task tools work.
+* Changing settings says "settings" in both of its lines.
+* The readme links ai-with-me.com's terms of use under External services.
 
 = 0.4.13 =
 * Connect an AI app lists every app the first time you open it: ChatGPT, Claude, Claude Code, Codex, Gemini, Grok, Muse and Other, each with a one-line hint. Before, it showed only four.

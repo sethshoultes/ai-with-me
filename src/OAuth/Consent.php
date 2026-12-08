@@ -234,9 +234,9 @@ final class Consent {
 		$abilities = is_array( $req['abilities'] ?? null ) ? $req['abilities'] : array();
 		$cancel    = 'cancel' === $post['decision'];
 		$role_ok   = $cancel || Ceiling::allows( $user_id, $role );
-		// The levels apply only to a memory tool; without one the grant holds Public, the default for a missing list.
+		// The levels apply only to a Levels::FEATURES tool; without one the grant holds Public, the default for a missing list.
 		$posted = $post['levels'] ?? array();
-		$levels = Levels::holds_memory( $abilities ) ? self::posted_levels( $posted ) : Levels::DEFAULT;
+		$levels = Levels::holds_levels( $abilities ) ? self::posted_levels( $posted ) : Levels::DEFAULT;
 		if ( $cancel || ( $role_ok && null !== $levels ) ) {
 			// The answer uses the request up; a second answer racing this one finds nothing.
 			$taken = OneTime::take( self::KIND, self::key( $request_id, $user_id ) );
@@ -445,7 +445,7 @@ final class Consent {
 
 		// With the memory feature on, which notes it can see (#113); Team only while team memory is on, and unticked.
 		$levels = '';
-		if ( Levels::holds_memory( Features::approvals( $features ) ) ) {
+		if ( Levels::holds_levels( Features::approvals( $features ) ) ) {
 			$cards = array_intersect_key(
 				array(
 					'public'  => array( __( 'Public', 'ai-with-me' ), __( 'Things any of your AIs may know', 'ai-with-me' ) ),

@@ -90,8 +90,16 @@ final class Levels {
 			: sprintf( __( 'Choose what %s can see: Public, Private or both.', 'ai-with-me' ), $app );
 	}
 
-	/** Whether stored approvals (Features::approvals()) include a memory tool: no other grant holds a level. */
-	public static function holds_memory( mixed $approvals ): bool {
-		return in_array( 'memory', array_column( is_array( $approvals ) ? array_filter( $approvals, 'is_array' ) : array(), 'feature' ), true );
+	/** The features whose records carry a level: a grant holds levels only with a tool of one of these. */
+	public const FEATURES = array( 'memory', 'tasks' );
+
+	/** Whether stored approvals (Features::approvals()) include a tool of a FEATURES feature: no other grant holds a level. */
+	public static function holds_levels( mixed $approvals ): bool {
+		return array() !== array_intersect( self::FEATURES, array_column( is_array( $approvals ) ? array_filter( $approvals, 'is_array' ) : array(), 'feature' ) );
+	}
+
+	/** Whether a FEATURES feature is on, so a connection's levels mean something on this site. */
+	public static function feature_on(): bool {
+		return array() !== array_filter( self::FEATURES, array( \AIWithMe\Features::class, 'is_on' ) );
 	}
 }

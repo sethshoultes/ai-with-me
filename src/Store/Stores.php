@@ -25,7 +25,11 @@ final class Stores {
 
 	public const DEFAULT = 'tables';
 
-	public const MAX_FIELDS = 8;
+	/** The most fields a store may declare: 16 from feature contract 4 (Features::WIDE_STORE_CONTRACT), 8 before it. */
+	public const MAX_FIELDS = 16;
+
+	/** The most fields a store written for a contract before 4 may declare. */
+	public const NARROW_FIELDS = 8;
 
 	/** The most named stores one feature may declare. */
 	public const MAX_NAMED = 4;
@@ -78,6 +82,34 @@ final class Stores {
 		}
 		self::$providers[ $name ] = $provider;
 		return true;
+	}
+
+	/**
+	 * The server-wide lock name for one feature's scope: the database, the table prefix and the scope, hashed so any
+	 * scope fits GET_LOCK's 64 characters. Public so a test can hold it from a second connection.
+	 */
+	public static function lock_name( string $scope ): string {
+		global $wpdb;
+		return Plugin::PREFIX . 'store_' . md5( DB_NAME . '|' . $wpdb->prefix . '|' . $scope );
+	}
+
+	/**
+	 * Runs $work under $scope's lock, for a read-then-write a store can't make conditional (a count then a put, or a
+	 * read, a rev check, then a put). Settings::locked's pattern, one lock per scope: a lock not got in
+	 * 5 seconds runs nothing and answers a WP_Error; the lock is released however $work ends.
+	 */
+	public static function locked( string $scope, callable $work ): mixed {
+		global $wpdb;
+		$lock = self::lock_name( $scope );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $lock ) ) ) {
+			return new WP_Error( 'aiwm_store_busy', __( 'Another change to this was being saved. Nothing was changed; try again.', 'ai-with-me' ), array( 'status' => 503 ) );
+		}
+		try {
+			return $work();
+		} finally {
+			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		}
 	}
 
 	/**

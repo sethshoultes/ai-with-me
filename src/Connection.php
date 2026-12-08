@@ -15,21 +15,22 @@ defined( 'ABSPATH' ) || exit;
 final class Connection {
 
 	/**
-	 * The connection whose access token signed in this MCP request: its grant id and the app's name. Null in-process,
+	 * The connection whose access token signed in this MCP request: its grant id, the app's name and its client id. Null in-process,
 	 * in WP-CLI or cron, and on any request no token signed in. Only sign-in sets it.
 	 *
-	 * @return array{grant_id: int, client_name: string}|null
+	 * @return array{grant_id: int, client_name: string, client_id: string}|null
 	 */
 	public static function current(): ?array {
 		$c = BearerAuth::connection();
 		return null === $c ? null : array(
 			'grant_id'    => $c['grant_id'],
 			'client_name' => $c['client_name'],
+			'client_id'   => $c['client_id'],
 		);
 	}
 
 	/**
-	 * The memory levels this call holds (#113), for the memory feature's tools: a connection's grant's (Tokens), a
+	 * The memory levels this call holds (#113), for the tools of the features Levels::FEATURES names: a connection's grant's (Tokens), a
 	 * wp-admin screen's GET page load by a signed-in user every level, and any other caller with no token Public only.
 	 *
 	 * @return string[]
