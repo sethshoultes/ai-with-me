@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.15
+Stable tag: 0.4.16
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -141,6 +141,13 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.16 =
+* More: every draft, edit, image and term change an AI app makes is recorded and listed, and you can undo each one while nobody has changed it since. A draft goes to the trash, an edit goes back to the revision before it, an unused image is deleted after you confirm, and terms come back. One that has changed since says "Changed since", and an image in use says "In use".
+* Your notes: Edit and Forget on your own notes. An edited note names you, not the app that wrote the old text.
+* Publishing: AI apps always see the publish tools. When the switch is off, or the person can't publish, the app is told so in plain words.
+* On CloudPanel, the sign-in fix is one line in your site's Vhost tab, and AI With Me says so in plain words.
+* Connecting Gemini: the steps say it needs a personal Google account in the US. Work and school accounts can't add it.
 
 = 0.4.15 =
 * Your AI apps: May do and Can see save only when you press Save, never on a pick or a tick. Save stays grey until something changed. On someone else's connection, unticking a level first says that only that person can turn it back on.

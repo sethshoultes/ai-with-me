@@ -11,8 +11,10 @@ namespace AIWithMe\Admin;
 
 use AIWithMe\Abilities\Publish;
 use AIWithMe\Abilities\Settings;
+use AIWithMe\Abilities\Writes;
 use AIWithMe\Features;
 use AIWithMe\Plugin;
+use AIWithMe\Store\Record;
 use AIWithMe\Store\Stores;
 
 defined( 'ABSPATH' ) || exit;
@@ -361,45 +363,30 @@ final class Menu {
 	}
 
 	/**
-	 * How many of $viewer's notes the switched-on features keep, or null when that cannot be counted: no feature keeps notes, one
-	 * uses a store other than the site's own tables, or the count fails.
+	 * $ask's answer from each store of the switched-on features that keep notes, or null when they cannot be read here: no
+	 * feature keeps notes, one uses a store other than the site's own tables, or an answer is an error.
 	 */
+	private static function from_stores( callable $ask ): ?array {
+		$out = array_map( $ask, self::note_stores() ?? array() );
+		return array() === $out || array() !== array_filter( $out, 'is_wp_error' ) ? null : $out;
+	}
+
+	/** How many of $viewer's notes there are, or null when they cannot be counted (from_stores()). */
 	private static function notes_count( int $viewer ): ?int {
-		$stores = self::note_stores();
-		if ( null === $stores || array() === $stores ) {
-			return null;
-		}
-		$n = 0;
-		foreach ( $stores as $store ) {
-			$count = $store->count( array( 'owner' => $viewer ) );
-			if ( is_wp_error( $count ) ) {
-				return null;
-			}
-			$n += $count;
-		}
-		return $n;
+		$n = self::from_stores( static fn( $store ) => $store->count( array( 'owner' => $viewer ) ) );
+		return null === $n ? null : (int) array_sum( $n );
 	}
 
 	/**
-	 * $viewer's newest notes, newest first, up to $limit; or null when they cannot be read here (as notes_count()).
+	 * $viewer's newest notes, newest first, up to $limit; or null when they cannot be read here (from_stores()).
 	 *
 	 * @return list<\AIWithMe\Store\Record>|null
 	 */
 	private static function notes_list( int $viewer, int $limit ): ?array {
-		$stores = self::note_stores();
-		if ( null === $stores || array() === $stores ) {
-			return null;
-		}
-		$notes = array();
-		foreach ( $stores as $store ) {
-			$found = $store->query( array( 'owner' => $viewer ), $limit );
-			if ( is_wp_error( $found ) ) {
-				return null;
-			}
-			$notes = array_merge( $notes, $found );
-		}
+		$found = self::from_stores( static fn( $store ) => $store->query( array( 'owner' => $viewer ), $limit ) );
+		$notes = null === $found ? array() : array_merge( ...$found );
 		usort( $notes, static fn( $a, $b ) => strcmp( $b->updated, $a->updated ) );
-		return array_slice( $notes, 0, $limit );
+		return null === $found ? null : array_slice( $notes, 0, $limit );
 	}
 
 	/**
@@ -423,15 +410,36 @@ final class Menu {
 			$line = trim( (string) strtok( trim( $note->body ), "\n" ) );
 			$src  = is_string( $note->fields['source'] ?? null ) ? $note->fields['source'] : '';
 			// translators: %s: the AI app that saved the note.
-			$by     = '' === $src ? '' : ( in_array( $src, $live, true ) ? $src : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) );
+			$by     = '' === $src ? __( 'You, in WordPress', 'ai-with-me' ) : ( in_array( $src, $live, true ) ? $src : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) ); // No app saved it, or the person edited it here.
 			$rows[] = array(
-				'<p class="aiwm-note-line">' . esc_html( mb_strlen( $line ) > 90 ? rtrim( mb_substr( $line, 0, 89 ) ) . '…' : $line ) . '</p><details class="aiwm-open"><summary>' . esc_html__( 'Read it all', 'ai-with-me' ) . '</summary><p class="aiwm-note-text">' . esc_html( $note->body ) . '</p></details>',
+				'<p class="aiwm-note-line">' . esc_html( mb_strlen( $line ) > 90 ? rtrim( mb_substr( $line, 0, 89 ) ) . '…' : $line ) . '</p><details class="aiwm-open"><summary>' . esc_html__( 'Read it all', 'ai-with-me' ) . '</summary><p class="aiwm-note-text">' . esc_html( $note->body ) . '</p></details><div class="aiwm-acts">' // Then Edit and Forget, as buttons (#356, the designer).
+				. '<details class="aiwm-ask"><summary class="button">' . esc_html__( 'Edit', 'ai-with-me' ) . '</summary>' . self::note_form( $note->id, '<textarea name="text" rows="4" class="large-text" aria-label="' . esc_attr__( 'Edit this note', 'ai-with-me' ) . '">' . esc_textarea( $note->body ) . '</textarea><button type="submit" class="button">' . esc_html__( 'Save', 'ai-with-me' ) . '</button>' ) . '</details> '
+				. '<details class="aiwm-ask"><summary class="button">' . esc_html__( 'Forget', 'ai-with-me' ) . '</summary><span class="aiwm-ask-text">' . esc_html__( 'Every app stops seeing this note. It cannot be undone.', 'ai-with-me' ) . '</span> ' . self::note_form( $note->id, '<button type="submit" class="button">' . esc_html__( 'Forget it', 'ai-with-me' ) . '</button>' ) . '</details></div>',
 				esc_html( is_array( $note->fields['topics'] ?? null ) ? implode( ', ', $note->fields['topics'] ) : '' ),
 				esc_html( $by ),
 				'<span class="aiwm-muted">' . esc_html( self::when( $note->updated ) ) . '</span>', // With its time and zone: the app writes a body in its person's own day (#237).
 			);
 		}
 		echo Table::render( 'notes', array( __( 'Note', 'ai-with-me' ), __( 'Topics', 'ai-with-me' ), __( 'Saved by', 'ai-with-me' ), __( 'Saved', 'ai-with-me' ) ), $rows, self::url( 'memory' ), self::notes_count( $viewer ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+	}
+
+	/** A form posting to aiwm_note for note $id, with its nonce, around $inner: Save with a text, Forget without one. */
+	private static function note_form( string $id, string $inner ): string {
+		return '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="aiwm_note"><input type="hidden" name="note" value="' . esc_attr( $id ) . '">' . wp_nonce_field( 'aiwm_note_' . $id, '_wpnonce', true, false ) . $inner . '</form>';
+	}
+
+	/** $viewer's own note $id gets $text (its fields kept, but no app named as its source), or is forgotten when $text is null (#356). */
+	public static function note( string $id, int $viewer, ?string $text ): bool|\WP_Error {
+		foreach ( self::note_stores() ?? array() as $store ) {
+			$r = $store->get( $id );
+			if ( ! $r instanceof Record || $viewer !== $r->owner || $store->read_only() ) {
+				continue;
+			}
+			$text = null === $text ? null : trim( $text );
+			$done = null === $text ? $store->delete( $id ) : ( '' === $text || mb_strlen( $text ) > 8000 ? new \WP_Error( 'aiwm_note_text', __( 'A note needs some text, at most 8,000 characters.', 'ai-with-me' ), array( 'status' => 400 ) ) : $store->put( new Record( $r->id, $r->owner, array_diff_key( $r->fields, array( 'source' => 0 ) ), $text, $r->created, gmdate( 'Y-m-d H:i:s' ) ) ) );
+			return is_wp_error( $done ) ? $done : true;
+		}
+		return new \WP_Error( 'aiwm_no_note', __( 'That note does not exist, or it is not yours.', 'ai-with-me' ) );
 	}
 
 	/** More: add-ons, agent sign-in and the undo list, one plain section each. */
@@ -456,6 +464,7 @@ final class Menu {
 			esc_html__( 'Posts an app published itself. A post made from a team note is listed with it, on the Memory tab, instead.', 'ai-with-me' ),
 			'' === $record ? '<p>' . esc_html__( 'Nothing an AI app published is listed yet.', 'ai-with-me' ) . '</p>' : $record // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		);
+		printf( '<details id="aiwm-writes"%s><summary>%s</summary>%s</details>', Table::all( 'writes' ) ? ' open' : '', esc_html__( 'What AI apps changed', 'ai-with-me' ), self::writes( $viewer ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built (#344).
 		// Settings changes by AI apps (#177), for an administrator, always, so an empty list says so (#208).
 		if ( current_user_can( 'manage_options' ) ) {
 			printf( '<details id="aiwm-setting-changes"%s><summary>%s</summary>', Table::all( 'setting-changes' ) ? ' open' : '', esc_html__( 'Undo a settings change by an AI', 'ai-with-me' ) );
@@ -464,6 +473,41 @@ final class Menu {
 		}
 		echo defined( 'DB_ENGINE' ) && 'sqlite' === DB_ENGINE ? '<p class="aiwm-muted">' . esc_html__( 'This site runs on SQLite. AI With Me works with it, as it does with MySQL and MariaDB.', 'ai-with-me' ) . '</p>' : ''; // SQLite has no screen of its own: a note for the whole tab (#221).
 		echo '</section>';
+	}
+
+	/** What AI apps changed besides publishing (#344): $viewer's own rows, or every row for an administrator, as the publish list shows them. */
+	private static function writes( int $viewer ): string {
+		global $wpdb;
+		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE (%d = 1 OR user_id = %d) AND (done_at IS NOT NULL OR created_at < %s) AND created_at >= %s ORDER BY id DESC', Writes::table(), (int) user_can( $viewer, 'manage_options' ), $viewer, gmdate( 'Y-m-d H:i:s', time() - MINUTE_IN_SECONDS ), gmdate( 'Y-m-d H:i:s', time() - Writes::KEEP ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( array() === $rows ) {
+			return '<p>' . esc_html__( 'Nothing an AI app changed is listed yet.', 'ai-with-me' ) . '</p>';
+		}
+		$what  = array_combine( array( 'create', 'edit', 'image', 'terms', 'undo' ), array( __( 'Made a draft', 'ai-with-me' ), __( 'Edited', 'ai-with-me' ), __( 'Added an image', 'ai-with-me' ), __( 'Set categories and tags', 'ai-with-me' ), __( 'Undid an AI change', 'ai-with-me' ) ) );
+		$says  = array_combine( array( 'undone', 'changed', 'in-use' ), array( __( 'Undone', 'ai-with-me' ), __( 'Changed since', 'ai-with-me' ), __( 'In use', 'ai-with-me' ) ) );
+		$cells = array();
+		$all   = array_column( $rows, null, 'id' );
+		foreach ( $rows as $r ) {
+			$user = get_userdata( (int) $r->user_id );
+			/* translators: 1: the app's own name for itself, 2: the person it acts as; or 1: who undid it. */
+			$by      = $user ? sprintf( 'undo' === $r->action ? __( 'Undone by %1$s', 'ai-with-me' ) : __( '%1$s, as %2$s', 'ai-with-me' ), 'undo' === $r->action ? $user->display_name : $r->client_name, $user->display_name ) : $r->client_name;
+			$src     = 'undo' === $r->action && isset( $all[ $r->prior ] ) ? $all[ $r->prior ] : $r; // An undo names what its row named.
+			$post    = (int) $src->post_id;
+			$gone    = 'image' === $src->action && null === get_post( $post ); // Deleted by its undo: the name it was recorded with.
+			$name    = $gone ? (string) $src->prior : get_the_title( $post );
+			$from    = 'image' === $src->action && ! $gone ? (int) get_post_field( 'post_parent', $post ) : 0; // An image names the post it went to (the designer).
+			$file    = 'image' !== $r->action || $gone ? '' : ( 0 !== $from ? $name : __( 'Media Library', 'ai-with-me' ) ) . ' · ';
+			$cells[] = array( esc_html( 0 !== $from ? get_the_title( $from ) : $name ) . '<span class="aiwm-muted">' . esc_html( $file . $by ) . '</span>', esc_html( ( $what[ $r->action ] ?? $r->action ) . ( null === $r->done_at ? ' ' . __( '(not confirmed)', 'ai-with-me' ) : '' ) ), '<span class="aiwm-muted">' . esc_html( self::when( $r->created_at ) ) . '</span>' );
+			$state   = Writes::state( $r );
+			ob_start();
+			if ( 'undo' === $state ) {
+				/* translators: %s: the file or post title. */
+				$ask = array_combine( array( 'image', 'create' ), array( __( 'This deletes %s from the Media Library for good.', 'ai-with-me' ), __( 'This moves %s to the trash.', 'ai-with-me' ) ) );
+				Connections::button( 'aiwm_write_undo', (int) $r->id, __( 'Undo', 'ai-with-me' ), 'button', isset( $ask[ $r->action ] ) ? sprintf( $ask[ $r->action ], $name ) : '' ); // Asked first where it can't be undone here (the designer).
+			}
+			$cells[ count( $cells ) - 1 ][] = (string) ob_get_clean() . esc_html( $says[ $state ] ?? '' ); // As the publish list says it: no Undo that can only fail.
+		}
+		/* translators: %s: how many changes AI apps made. */
+		return sprintf( '<h2 id="aiwm-writes-h">%s</h2>', esc_html( sprintf( __( 'Changes by AI apps (%s)', 'ai-with-me' ), number_format_i18n( count( $rows ) ) ) ) ) . '<p>' . esc_html__( 'Undo puts back what the app changed, while nobody has changed it since. A draft goes to the trash, and an image is deleted only while no post uses it.', 'ai-with-me' ) . '</p>' . Table::render( 'writes', array( __( 'Post', 'ai-with-me' ), __( 'What', 'ai-with-me' ), __( 'When', 'ai-with-me' ), '' ), $cells, self::url( 'more' ) );
 	}
 
 	private static function notes(): void {

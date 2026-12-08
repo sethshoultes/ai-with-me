@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Schema {
 
-	public const VERSION = 9;
+	public const VERSION = 10;
 
 	/** Back-off after an upgrade that could not finish, so a broken schema is not rebuilt on every request. */
 	private const RETRY_AFTER = 5 * MINUTE_IN_SECONDS;
@@ -89,6 +89,20 @@ final class Schema {
   undone_at datetime NULL,
   PRIMARY KEY  (id),
   KEY grant_post (grant_id,post_id),
+  KEY user_id (user_id)
+) {$collate};",
+			$p . 'writes'          => "CREATE TABLE {$p}writes (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  grant_id bigint(20) unsigned NOT NULL,
+  client_name varchar(100) NOT NULL,
+  user_id bigint(20) unsigned NOT NULL,
+  post_id bigint(20) unsigned NOT NULL,
+  action varchar(10) NOT NULL,
+  prior longtext NULL,
+  created_at datetime NOT NULL,
+  done_at datetime NULL,
+  undone_at datetime NULL,
+  PRIMARY KEY  (id),
   KEY user_id (user_id)
 ) {$collate};",
 			$p . 'tokens'          => "CREATE TABLE {$p}tokens (

@@ -153,9 +153,9 @@ final class Tokens {
 			'client_id'     => (string) $row->client_id,
 			'client_name'   => (string) $row->client_name,
 			'role'          => (string) $row->role,
-			// Publishing needs the switch AND a ceiling that may publish: under drafts the publish tools are not served.
-			// The settings tools need their own gate, an administrator role and a person who still manages the site (#177).
-			'abilities'     => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), Ceiling::can_publish( $row->role ) ? $row->publish_on : null, Settings::served( $row->settings_on, (string) $row->role, (int) $row->user_id, (bool) $row->outside ) ),
+			// A ceiling that may publish lists the publish tools, switch on or off, since an app keeps its list for the
+			// session (#352); Publish::grant() checks the switch at call time. The settings tools need their own gate, an administrator role and a person who still manages the site (#177).
+			'abilities'     => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), Ceiling::can_publish( $row->role ), Settings::served( $row->settings_on, (string) $row->role, (int) $row->user_id, (bool) $row->outside ) ),
 			'memory_levels' => Levels::holds_levels( $abilities ) ? array_values( array_intersect( Levels::decode( $row->memory_levels ), Levels::offered( $abilities ) ) ) : array(),
 		);
 	}

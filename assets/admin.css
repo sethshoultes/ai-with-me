@@ -127,6 +127,8 @@
 .aiwm .aiwm-table td.aiwm-muted, .aiwm .aiwm-table td .aiwm-muted { color: #515154; font-size: 13px; }
 .aiwm .aiwm-table td .aiwm-muted { display: block; line-height: 1.5; } /* its own 13px line, not the cell's 14px one (#335) */
 .aiwm .aiwm-table details.aiwm-ask[open] { max-width: 15rem; box-sizing: border-box; }
+.aiwm .aiwm-table details.aiwm-ask[open]:has(textarea) { max-width: none; } /* A note's Edit takes its cell's width (#356, the designer) */
+.aiwm .aiwm-acts details.aiwm-ask[open]:has(textarea) { flex: 1 0 100%; } /* in its flex row too, Forget wrapping below it */
 @media (min-width: 601px) { .aiwm .aiwm-table td:has(> details.aiwm-ask) { width: 15rem; } } /* a confirm opens within its cell's width (#335) */
 .aiwm .aiwm-note-line { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .aiwm .aiwm-table tr:has(details.aiwm-open) { cursor: pointer; }

@@ -533,13 +533,13 @@ final class Features {
 	}
 
 	/**
-	 * What a grant is served: $names (from served_names()) without the publish tools while its publish_on gate is
-	 * unset (set by a May do that may publish), plus the settings tools while $settings holds (Settings::served()):
-	 * those are never approved at connect, so served_names() never has them. The one filter for serving and for the
-	 * connections screen.
+	 * What a grant is served: $names (from served_names()) without the publish tools unless $publish holds, plus the
+	 * settings tools while $settings holds (Settings::served()), never approved at connect. Serving passes whether the
+	 * ceiling may publish, so Let it publish works in the same session (#352) and Publish::grant() checks the switch at
+	 * call time; the connections screen passes whether the switch is on.
 	 */
-	public static function for_grant( array $names, ?string $publish_on, bool $settings = false ): array {
-		$names = null === $publish_on ? array_values( array_diff( $names, self::publish_tools() ) ) : $names;
+	public static function for_grant( array $names, bool $publish, bool $settings = false ): array {
+		$names = $publish ? $names : array_values( array_diff( $names, self::publish_tools() ) );
 		return $settings ? array_values( array_unique( array_merge( $names, self::settings_tools() ) ) ) : $names;
 	}
 

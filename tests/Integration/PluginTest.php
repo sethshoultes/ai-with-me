@@ -28,7 +28,7 @@ class PluginTest extends WP_UnitTestCase {
 	public function test_activation_creates_the_three_tables(): void {
 		$this->drop_tables();
 		Plugin::activate( false );
-		foreach ( array( 'aiwm_clients', 'aiwm_grants', 'aiwm_tokens' ) as $table ) {
+		foreach ( array( 'aiwm_clients', 'aiwm_grants', 'aiwm_tokens', 'aiwm_writes' ) as $table ) {
 			$this->assertTrue( $this->table_exists( $table ), $table );
 		}
 		$this->assertSame( Schema::VERSION, (int) get_option( 'aiwm_schema_version' ) );
@@ -75,7 +75,7 @@ class PluginTest extends WP_UnitTestCase {
 	public function test_wordpress_activation_hook_creates_the_tables(): void {
 		$this->drop_tables();
 		do_action( 'activate_ai-with-me/ai-with-me.php', false );
-		foreach ( array( 'aiwm_clients', 'aiwm_grants', 'aiwm_tokens' ) as $table ) {
+		foreach ( array( 'aiwm_clients', 'aiwm_grants', 'aiwm_tokens', 'aiwm_writes' ) as $table ) {
 			$this->assertTrue( $this->table_exists( $table ), $table );
 		}
 	}
@@ -147,7 +147,7 @@ class PluginTest extends WP_UnitTestCase {
 		update_option( 'aiwm_schema_version', 8 );
 
 		Schema::install();
-		$this->assertSame( 9, (int) get_option( 'aiwm_schema_version' ) );
+		$this->assertSame( Schema::VERSION, (int) get_option( 'aiwm_schema_version' ) );
 		$gate = static fn( int $id ) => $wpdb->get_var( $wpdb->prepare( 'SELECT publish_on FROM %i WHERE id = %d', $grants, $id ) );
 		$this->assertNull( $gate( $at_allow ), 'opened at Allow: closed' );
 		$this->assertSame( '2026-12-06 09:30:00', $gate( $later ), 'opened by Let it publish: still open' );
@@ -261,7 +261,7 @@ class PluginTest extends WP_UnitTestCase {
 		define( 'WP_UNINSTALL_PLUGIN', 'ai-with-me/ai-with-me.php' );
 		require dirname( __DIR__, 2 ) . '/uninstall.php';
 
-		foreach ( array( 'aiwm_clients', 'aiwm_grants', 'aiwm_tokens' ) as $table ) {
+		foreach ( array( 'aiwm_clients', 'aiwm_grants', 'aiwm_tokens', 'aiwm_writes' ) as $table ) {
 			$this->assertFalse( $this->table_exists( $table ), $table );
 		}
 		$this->assertFalse( get_option( 'aiwm_schema_version' ) );
