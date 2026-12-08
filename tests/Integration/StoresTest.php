@@ -85,13 +85,78 @@ class StoresTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $store->query( array( 'topics' => 'garden' ), 10 ) );
 	}
 
-	public function test_more_than_eight_fields_is_refused(): void {
+	private static function fields( int $n ): array {
 		$fields = array();
-		foreach ( range( 1, 9 ) as $i ) {
+		foreach ( range( 1, $n ) as $i ) {
 			$fields[ "f{$i}" ] = 'string';
 		}
-		$this->assertFalse( $this->add_feature( self::addon_feature( array( 'store' => $fields ) ) ) );
-		$this->assertStringContainsString( 'more than 8 fields', implode( ' ', $this->new_problems() ) );
+		return $fields;
+	}
+
+	public function test_sixteen_fields_register_and_seventeen_are_refused(): void {
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'store' => self::fields( 16 ) ) ) ), implode( ' ', $this->new_problems() ) );
+		$this->restore_registry();
+		$this->assertFalse( $this->add_feature( self::addon_feature( array( 'store' => self::fields( 17 ) ) ) ) );
+		$this->assertStringContainsString( 'more than 16 fields', implode( ' ', $this->new_problems() ) );
+	}
+
+	/** An add-on written for contract 3 with a wide store is told what it needs, never the bare field count. */
+	public function test_more_than_eight_fields_needs_contract_4_for_a_store_or_a_named_store(): void {
+		$this->assertFalse( $this->add_feature( self::addon_feature( array( 'contract' => 3, 'store' => self::fields( 9 ) ) ) ) );
+		$said = implode( ' ', $this->new_problems() );
+		$this->assertStringContainsString( 'needs contract version 4', $said );
+		$this->assertStringNotContainsString( 'declares more than', $said );
+		$this->restore_registry();
+		$this->assertFalse( $this->add_feature( self::addon_feature( array( 'contract' => 3, 'store' => self::fields( 2 ), 'stores' => array( 'log' => array( 'fields' => self::fields( 9 ) ) ) ) ) ) );
+		$this->assertStringContainsString( 'needs contract version 4', implode( ' ', $this->new_problems() ) );
+		$this->restore_registry();
+		// eight on contract 3 is as before, and nine on contract 4 is accepted
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'contract' => 3, 'store' => self::fields( 8 ) ) ) ), implode( ' ', $this->new_problems() ) );
+		$this->restore_registry();
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'contract' => 4, 'store' => self::fields( 9 ) ) ) ), implode( ' ', $this->new_problems() ) );
+	}
+
+	/** A second connection to the same database, holding a lock the way another request would. */
+	private static function other_connection(): wpdb {
+		return new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+	}
+
+	public function test_locked_refuses_after_five_seconds_while_another_connection_holds_the_scope_and_runs_nothing(): void {
+		$other = self::other_connection();
+		$this->assertSame( '1', (string) $other->get_var( $other->prepare( 'SELECT GET_LOCK(%s, 0)', Stores::lock_name( 'acme/acme.php|tasks' ) ) ) );
+		$ran   = false;
+		$start = microtime( true );
+		$got   = Stores::locked(
+			'acme/acme.php|tasks',
+			static function () use ( &$ran ) {
+				$ran = true;
+				return 'done';
+			}
+		);
+		$this->assertWPError( $got );
+		$this->assertFalse( $ran );
+		$this->assertGreaterThanOrEqual( 4.5, microtime( true ) - $start );
+		// another scope's lock is its own
+		$this->assertSame( 'other', Stores::locked( 'acme/acme.php|notes', static fn() => 'other' ) );
+		$other->query( $other->prepare( 'SELECT RELEASE_LOCK(%s)', Stores::lock_name( 'acme/acme.php|tasks' ) ) );
+		$this->assertSame( 'done', Stores::locked( 'acme/acme.php|tasks', static fn() => 'done' ) );
+	}
+
+	public function test_locked_releases_its_lock_after_a_throw(): void {
+		try {
+			Stores::locked(
+				'acme/acme.php|tasks',
+				static function () {
+					throw new RuntimeException( 'mid-write' );
+				}
+			);
+			$this->fail( 'the throw came through' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'mid-write', $e->getMessage() );
+		}
+		$other = self::other_connection();
+		$this->assertSame( '1', (string) $other->get_var( $other->prepare( 'SELECT GET_LOCK(%s, 0)', Stores::lock_name( 'acme/acme.php|tasks' ) ) ) );
+		$other->query( $other->prepare( 'SELECT RELEASE_LOCK(%s)', Stores::lock_name( 'acme/acme.php|tasks' ) ) );
 	}
 
 	public function test_default_provider_is_tables_and_records_are_scoped_by_plugin_and_id(): void {

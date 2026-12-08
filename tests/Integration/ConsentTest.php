@@ -1087,6 +1087,19 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'private' ), $this->levels_of( $this->post( $post + array( 'levels' => array( 'private' ) ), $cookies ) ) );
 	}
 
+	public function test_with_tasks_and_no_memory_can_see_is_offered_and_carries_only_the_ticked_levels(): void {
+		$this->tasks_feature();
+		$this->assertSame(
+			array(
+				'public'  => true,
+				'private' => false,
+			),
+			self::level_boxes( $this->get( $this->query() )->body )
+		);
+		$this->assertSame( array( 'private' ), $this->levels_of( $this->allow_with( array( 'private' ) ) ) );
+		$this->assertSame( array( 'public' ), $this->levels_of( $this->allow_with( array( 'public' ) ) ), 'never a level the person did not tick' );
+	}
+
 	public function test_without_the_memory_feature_posted_levels_are_ignored_and_the_code_holds_public(): void {
 		$this->assertSame( Levels::DEFAULT, $this->levels_of( $this->allow_with( array( 'team', 'private' ) ) ) );
 		$this->assertSame( Levels::DEFAULT, $this->levels_of( $this->allow_with( null ) ) );

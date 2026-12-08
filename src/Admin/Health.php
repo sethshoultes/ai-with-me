@@ -132,7 +132,7 @@ final class Health {
 		);
 	}
 
-	/** The Connect tab's warning (#191): the discovery check, kept 10 minutes, shown only when apps can't find how to sign in. */
+	/** Your AI apps' warning (#191): the discovery check, kept 10 minutes, shown only when apps can't find how to sign in. */
 	public static function connect_notice(): string {
 		$r = get_transient( 'aiwm_discovery' );
 		if ( ! is_array( $r ) ) {

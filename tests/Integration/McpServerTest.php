@@ -480,7 +480,8 @@ class McpServerTest extends WP_UnitTestCase {
 	public function test_a_token_sent_elsewhere_does_not_stamp_last_used_and_the_mcp_route_does(): void {
 		global $wpdb;
 		$token = $this->token();
-		$grant = Tokens::validate_access( $token, false )->grant_id;
+		$access = Tokens::validate_access( $token, false );
+		$grant  = $access->grant_id;
 		$stamp = static fn() => $wpdb->get_var( $wpdb->prepare( "SELECT last_used FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $grant ) ); // phpcs:ignore WordPress.DB
 		$this->assertNull( $stamp() );
 
@@ -639,7 +640,7 @@ class McpServerTest extends WP_UnitTestCase {
 		$this->assertSame( $this->editor, get_current_user_id() );
 	}
 
-	public function test_connection_is_the_tokens_grant_and_client_name(): void {
+	public function test_connection_is_the_tokens_grant_client_name_and_client_id(): void {
 		$seen  = array();
 		$tools = array(
 			'acme/remember' => array(
@@ -654,7 +655,8 @@ class McpServerTest extends WP_UnitTestCase {
 		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'tools' => $tools ) ) ) );
 		$this->switch_feature( 'notes', true );
 		$token = $this->token();
-		$grant = Tokens::validate_access( $token, false )->grant_id;
+		$access = Tokens::validate_access( $token, false );
+		$grant  = $access->grant_id;
 
 		// The full route: the dispatch and the Allow header each run the permission check before the tool does.
 		$this->assertFalse( $this->call( $token, 'acme-remember' )['body']['result']['isError'] );
@@ -663,6 +665,7 @@ class McpServerTest extends WP_UnitTestCase {
 				array(
 					'grant_id'    => $grant,
 					'client_name' => 'Example App',
+					'client_id'   => $access->client_id,
 				),
 			),
 			$seen

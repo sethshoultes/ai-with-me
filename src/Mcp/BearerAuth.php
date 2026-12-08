@@ -25,10 +25,10 @@ final class BearerAuth {
 	 */
 	private static ?int $listed_grant = null;
 
-	/** @var array{grant_id: int, client_name: string, memory_levels: string[]}|null Set on each signed-in pass, cleared on any other. */
+	/** @var array{grant_id: int, client_name: string, client_id: string, memory_levels: string[]}|null Set on each signed-in pass, cleared on any other. */
 	private static ?array $connection = null;
 
-	/** @return array{grant_id: int, client_name: string, memory_levels: string[]}|null What Connection reports. */
+	/** @return array{grant_id: int, client_name: string, client_id: string, memory_levels: string[]}|null What Connection reports. */
 	public static function connection(): ?array {
 		return self::$connection;
 	}
@@ -69,6 +69,7 @@ final class BearerAuth {
 				self::$connection = array(
 					'grant_id'      => $access->grant_id,
 					'client_name'   => $access->client_name,
+					'client_id'     => $access->client_id,
 					'memory_levels' => $access->memory_levels,
 				);
 				// The ceiling comes before the sign-in, so core's set_current_user hooks (kses_init decides from

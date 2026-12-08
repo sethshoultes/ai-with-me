@@ -121,7 +121,7 @@ final class Tokens {
 	 * approvals (Features::served_names()). With $stamp, stamps the grant's last_used at most once a minute; without
 	 * it, writes nothing.
 	 *
-	 * memory_levels is the grant's memory levels (#113): none unless it approved a memory tool, and Public only for a
+	 * memory_levels is the grant's memory levels (#113): none unless it approved a tool of a Levels::FEATURES feature, and Public only for a
 	 * missing or garbled list (Levels::decode()).
 	 *
 	 * @return object{grant_id: int, user_id: int, client_id: string, client_name: string, role: string, abilities: string[], memory_levels: string[]}|null
@@ -156,7 +156,7 @@ final class Tokens {
 			// Publishing needs the switch AND a ceiling that may publish: under drafts the publish tools are not served.
 			// The settings tools need their own gate, an administrator role and a person who still manages the site (#177).
 			'abilities'     => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), Ceiling::can_publish( $row->role ) ? $row->publish_on : null, Settings::served( $row->settings_on, (string) $row->role, (int) $row->user_id, (bool) $row->outside ) ),
-			'memory_levels' => Levels::holds_memory( $abilities ) ? Levels::decode( $row->memory_levels ) : array(),
+			'memory_levels' => Levels::holds_levels( $abilities ) ? Levels::decode( $row->memory_levels ) : array(),
 		);
 	}
 

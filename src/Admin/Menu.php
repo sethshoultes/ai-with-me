@@ -1,7 +1,7 @@
 <?php
 /**
- * The AI With Me page: one menu item, one page in tabs, each a plain link with its own &tab= address (#176). Connect
- * opens first with no apps yet (the three first-run steps), Your AI apps after. Add-on pages stay registered but
+ * The AI With Me page: one menu item, one page in tabs, each a plain link with its own &tab= address (#176). Your AI
+ * apps opens first: one box to connect an app and see what is connected (#317). Add-on pages stay registered but
  * leave the sidebar; More links to them. Memory is one tab: the Memory add-on adds its team parts to it (#302).
  *
  * @package AIWithMe
@@ -47,12 +47,23 @@ final class Menu {
 		add_action( 'admin_page_access_denied', array( self::class, 'redirect_old' ) );
 		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue' ) );
 		// The next step right after activating, on the plugin's own row (#192).
-		add_filter( 'plugin_action_links_' . plugin_basename( Plugin::FILE ), fn( $links ) => array_merge( array( '<a href="' . esc_url( self::url( 'connect' ) ) . '">' . esc_html__( 'Connect an AI app', 'ai-with-me' ) . '</a>' ), $links ) );
+		add_filter( 'plugin_action_links_' . plugin_basename( Plugin::FILE ), fn( $links ) => array_merge( array( '<a href="' . esc_url( self::url( 'apps' ) ) . '">' . esc_html__( 'Connect an AI app', 'ai-with-me' ) . '</a>' ), $links ) );
 	}
 
 	/** The page's address, or one tab's. */
 	public static function url( string $tab = '' ): string {
 		return admin_url( 'admin.php?page=' . self::SLUG . ( '' === $tab ? '' : '&tab=' . $tab ) );
+	}
+
+	/** Your AI apps with $slug's pill picked. */
+	public static function pill_url( string $slug ): string {
+		return add_query_arg( 'app', $slug, self::url( 'apps' ) );
+	}
+
+	/** $asked as a pill's slug when it is one of Steps::apps() (Other is one), else ''. */
+	public static function pill( mixed $asked ): string {
+		$asked = is_string( $asked ) ? sanitize_key( wp_unslash( $asked ) ) : '';
+		return isset( Steps::apps()[ $asked ] ) ? $asked : '';
 	}
 
 	public static function add_page(): void {
@@ -105,32 +116,30 @@ final class Menu {
 	private static function tabs(): array {
 		$waiting = (int) apply_filters( 'aiwm_memory_tab_count', 0 ); // What the Memory add-on has waiting for this viewer to approve (#302).
 		$tabs    = array(
-			'connect' => __( 'Connect an AI app', 'ai-with-me' ),
-			'apps'    => __( 'Your AI apps', 'ai-with-me' ),
-			'memory'  => 0 < $waiting ? sprintf( /* translators: %s: how many suggestions wait for approval. */ __( 'Memory (%s waiting)', 'ai-with-me' ), number_format_i18n( $waiting ) ) : __( 'Memory', 'ai-with-me' ),
+			'apps'   => __( 'Your AI apps', 'ai-with-me' ),
+			'memory' => 0 < $waiting ? sprintf( /* translators: %s: how many suggestions wait for approval. */ __( 'Memory (%s waiting)', 'ai-with-me' ), number_format_i18n( $waiting ) ) : __( 'Memory', 'ai-with-me' ),
 		);
 		return $tabs + ( current_user_can( 'manage_options' ) ? array( 'features' => __( 'Settings', 'ai-with-me' ) ) : array() ) + array( 'more' => __( 'More', 'ai-with-me' ) );
 	}
 
-	/** The ?tab= asked for (an older notes or addons address is now Memory or More), else Connect with no apps yet, else Your AI apps. */
-	public static function tab( int $viewer ): string {
+	/** The ?tab= asked for (an older notes or addons address is now Memory or More), else Your AI apps. */
+	public static function tab(): string {
 		$asked = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which tab to show, nothing more.
 		$asked = 'notes' === $asked ? 'memory' : ( 'addons' === $asked ? 'more' : $asked );
-		return isset( self::tabs()[ $asked ] ) ? $asked : ( Connections::has_live( $viewer ) ? 'apps' : 'connect' );
+		return isset( self::tabs()[ $asked ] ) ? $asked : 'apps';
 	}
 
 	public static function render(): void {
 		$viewer = get_current_user_id();
-		$tab    = self::tab( $viewer );
+		$tab    = self::tab();
 		printf( '<div class="wrap aiwm"><header class="aiwm-header"><div><h1>AI With Me</h1><p>%s</p></div></header><nav class="aiwm-tabs" aria-label="%s">', esc_html__( 'Your AI apps remember you and work on this site.', 'ai-with-me' ), esc_attr__( 'AI With Me sections', 'ai-with-me' ) );
 		foreach ( self::tabs() as $id => $label ) {
 			printf( '<a class="aiwm-tab" href="%s"%s>%s</a>', esc_url( self::url( $id ) ), $tab === $id ? ' aria-current="page"' : '', esc_html( $label ) );
 		}
 		echo '</nav>';
 		Connections::notice();
-		echo 'connect' === $tab ? Health::connect_notice() : ''; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		echo 'apps' === $tab ? Health::connect_notice() : ''; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		match ( $tab ) {
-			'connect'  => Connections::has_live( $viewer ) ? self::connect_card( $viewer ) : self::first_run(),
 			'apps'     => self::apps( $viewer ),
 			'memory'   => self::memory( $viewer ),
 			'features' => self::features(),
@@ -146,23 +155,38 @@ final class Menu {
 		return false === $role || ! isset( wp_roles()->role_names[ $role ] ) ? '' : translate_user_role( wp_roles()->role_names[ $role ] );
 	}
 
-	/** Connect an AI app, for someone with an app already: the steps, the address, what an app may do, the QR codes. */
-	private static function connect_card( int $viewer ): void {
-		echo '<section id="connect" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-connect-h" data-aiwm-picker>';
-		printf( '<div class="aiwm-title"><h2 id="aiwm-connect-h">%s</h2><p>%s</p></div>', esc_html__( 'Connect an AI app', 'ai-with-me' ), esc_html__( 'Pick your app. It connects as whoever signs in on the Allow screen.', 'ai-with-me' ) );
-		$apps = Steps::apps();
-		self::pills( array_keys( $apps ) );
+	/**
+	 * Your AI apps, one box as the service's Home (#317): the pills, the chosen app's steps, address, Client ID and QR code,
+	 * and under a connected app its connections. The chosen pill is the one ?app= names, else the first connected, else the
+	 * first; the picker switches the rest in place.
+	 */
+	private static function apps( int $viewer ): void {
+		$apps  = Steps::apps();
+		$other = (string) array_key_last( $apps ); // Other, last.
+		$named = array_combine( array_map( 'strtolower', array_column( $apps, 'name' ) ), array_keys( $apps ) );
+		$mine  = array();
+		foreach ( Connections::rows( $viewer ) as $row ) { // An agent's own sign-in, and a name no listed app has, sit under Other.
+			$mine[ empty( $row['outside'] ) ? ( $named[ strtolower( $row['app'] ) ] ?? $other ) : $other ][] = $row;
+		}
+		$asked  = self::pill( wp_unslash( $_GET['app'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- which pill to show, sanitized in pill().
+		$chosen = '' !== $asked ? $asked : (string) ( array_key_first( array_intersect_key( $apps, $mine ) ) ?? array_key_first( $apps ) );
+		$more   = __( 'May do: the most this app can do on your site. It saves as soon as you pick. Acts as: an app works as the person who connected it, so it can do only what they can.', 'ai-with-me' ) . ' ' . __( 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app\'s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.', 'ai-with-me' );
+		if ( Features::is_on( 'publish' ) ) {
+			$more .= ' ' . __( 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Can\'t publish yet means its May do doesn\'t include publishing, or its switch is off.', 'ai-with-me' );
+		}
+		printf( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">%s</h2><p>%s</p>%s</div>', esc_html__( 'Your AI apps', 'ai-with-me' ), esc_html__( 'Pick your app. It connects as whoever signs in on the Allow screen.', 'ai-with-me' ), self::learn_more( esc_html( $more ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		self::pills( $apps, $chosen, $mine );
 		echo '<div class="aiwm-connect-body"><div class="aiwm-connect-main">';
 		foreach ( $apps as $slug => $app ) {
-			printf( '<ol class="aiwm-steps" data-app="%s"%s>', esc_attr( $slug ), array_key_first( $apps ) === $slug ? '' : ' hidden' );
+			printf( '<ol class="aiwm-steps" data-app="%s"%s>', esc_attr( $slug ), $chosen === $slug ? '' : ' hidden' );
 			foreach ( $app['steps'] as $step ) {
 				echo '<li>' . Steps::step( $step ) . '</li>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 			}
-			echo '</ol>' . Steps::note( $slug, array_key_first( $apps ) === $slug ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+			echo '</ol>' . Steps::note( $slug, $chosen === $slug ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		}
 		echo Steps::address(); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		foreach ( array_keys( $apps ) as $slug ) {
-			echo Steps::client_id( $slug, array_key_first( $apps ) === $slug, true ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+			echo Steps::client_id( $slug, $chosen === $slug, true ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		}
 		$user = get_userdata( $viewer );
 		/* translators: %s: the person's display name, as the Allow screen's "Signed in as" shows it. */
@@ -170,43 +194,56 @@ final class Menu {
 		// For an add-on's part of the connect card. Core puts no role choice here: the Allow screen is where it's made (#228).
 		do_action( 'aiwm_connect_card_roles' );
 		echo '</div>';
-		[ $named, $copy ] = array( '<span data-aiwm-name>' . esc_html( reset( $apps )['name'] ) . '</span>', sprintf( '<span data-aiwm-copyable data-plain="%1$s" data-with-id="%2$s">%3$s</span>', esc_attr__( 'the address', 'ai-with-me' ), esc_attr__( 'the address and Client ID', 'ai-with-me' ), esc_html( '' === Steps::client_id( (string) array_key_first( $apps ), false ) ? __( 'the address', 'ai-with-me' ) : __( 'the address and Client ID', 'ai-with-me' ) ) ) ); // The picked app's name, and what its steps page has ready to copy (Muse's Client ID too): the picker rewrites both (#4683, #276).
+		[ $named, $copy ] = array( '<span data-aiwm-name>' . esc_html( $apps[ $chosen ]['name'] ) . '</span>', sprintf( '<span data-aiwm-copyable data-plain="%1$s" data-with-id="%2$s">%3$s</span>', esc_attr__( 'the address', 'ai-with-me' ), esc_attr__( 'the address and Client ID', 'ai-with-me' ), esc_html( '' === Steps::client_id( $chosen, false ) ? __( 'the address', 'ai-with-me' ) : __( 'the address and Client ID', 'ai-with-me' ) ) ) ); // The picked app's name, and what its steps page has ready to copy (Muse's Client ID too): the picker rewrites both (#4683, #276).
 		/* translators: 1: the picked AI app's name, 2: what its steps page has ready to copy ("the address", or "the address and Client ID"). */
 		$caption = sprintf( esc_html__( 'On your phone? Scan to open the steps for %1$s, with %2$s ready to copy.', 'ai-with-me' ), $named, $copy ) . self::learn_more( esc_html__( 'ChatGPT, Claude, Gemini and Grok add connectors on the web first, then they work on the phone.', 'ai-with-me' ) );
-		$codes   = self::qr_codes( array_keys( $apps ), $caption );
+		$codes   = self::qr_codes( array_keys( $apps ), $chosen, $caption );
 		echo '' === $codes ? '' : '<div class="aiwm-qr-slot">' . $codes . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-		echo '</div></section>';
+		echo '</div>';
+		foreach ( $mine as $slug => $rows ) { // Below one rule, and switched with its pill.
+			printf( '<div class="aiwm-conn" data-app="%s"%s>%s</div>', esc_attr( $slug ), $chosen === $slug ? '' : ' hidden', self::connected_block( $rows, $slug, $other ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		}
+		echo '</section>';
 	}
 
-	/** Your AI apps: every connection the viewer may see, with its controls; with none yet, a way to Connect. */
-	private static function apps( int $viewer ): void {
-		$rows  = Connections::rows( $viewer );
-		$intro = __( 'May do: the most this app can do on your site. It saves as soon as you pick. Acts as: an app works as the person who connected it, so it can do only what they can.', 'ai-with-me' );
-		$more  = __( 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app\'s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.', 'ai-with-me' );
-		if ( Features::is_on( 'publish' ) ) {
-			$more .= ' ' . __( 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Can\'t publish yet means its May do doesn\'t include publishing, or its switch is off.', 'ai-with-me' );
-		}
-		printf( '<section id="aiwm-apps" class="aiwm-card aiwm-apps" aria-labelledby="aiwm-apps-h"><div class="aiwm-title"><h2 id="aiwm-apps-h">%s</h2><p>%s</p>%s</div>', esc_html__( 'Your AI apps', 'ai-with-me' ), esc_html( $intro ), self::learn_more( esc_html( $more ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-		echo '<div class="aiwm-app-list">';
-		echo array() === $rows ? '<p>' . esc_html__( 'No AI app is connected yet.', 'ai-with-me' ) . ' <a href="' . esc_url( self::url( 'connect' ) ) . '">' . esc_html__( 'Connect one', 'ai-with-me' ) . '</a></p>' : '';
-		foreach ( $rows as $row ) {
-			printf(
-				'<div class="aiwm-app-row"><span class="aiwm-app-name">%s%s%s</span><span class="aiwm-app-when">%s<br>%s</span><span class="aiwm-app-controls">%s</span><span class="aiwm-app-disconnect">%s%s%s</span></div>',
-				esc_html( $row['app'] ),
-				self::acts_as( $row ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-				Connections::reconnect_link( $row ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-				esc_html( self::connected( $row['connected'] ) ),
-				esc_html( Connections::last_used( $row['last_used'] ) ),
-				Connections::row_controls( $row ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-				Connections::reconnect_button( $row ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-				Connections::disconnect_button( $row ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-				Connections::disconnect_all_button( $row ) // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-			);
-			if ( $row['total'] > 1 ) {
-				self::older_grants( $row );
+	/**
+	 * A connected app's block, escaped: one connection's line, controls and buttons; or a list of them. Several of one app
+	 * are each headed by the day they connected; Other's are each named as they named themselves, an agent's own sign-in
+	 * tagged. In any list, a line every item says is said once, above it; of where publishing stands, only the words move,
+	 * since each item's button acts on its own connection.
+	 */
+	private static function connected_block( array $rows, string $slug, string $other ): string {
+		$all = array();
+		foreach ( $rows as $row ) { // The newest of each name keeps its Reconnect and Disconnect all, as its row did (#221).
+			foreach ( $row['grants'] as $i => $c ) {
+				$all[] = $c + array(
+					'top'  => 0 === $i ? $row + array( 'pill' => $slug ) : null,
+					'pill' => $slug, // Its forms return to this pill.
+				);
 			}
 		}
-		echo '</div></section>';
+		$many   = count( $all ) > 1;
+		$dated  = $many && $other !== $slug;
+		$shared = $many ? array_intersect( ...array_map( array( self::class, 'says' ), $all ) ) : array();
+		$words  = array_unique( array_map( array( Connections::class, 'publishing_words' ), $all ) );
+		$lift   = $many && 1 === count( $words ) && '' !== reset( $words );
+		$back   = self::pill_url( $slug );
+		$one    = fn( array $c ): string => '<p class="aiwm-muted">' . esc_html( self::used( $c, $dated ) ) . '</p>' . implode( '', array_diff( self::says( $c ), $shared ) ) . Connections::row_controls( $c, ! $lift )
+			. '<div class="aiwm-acts">' . ( null !== $c['top'] && get_current_user_id() === $c['user_id'] ? Connections::reconnect_link( $c ) . Connections::reconnect_button( $c ) : '' ) . Connections::disconnect_button( $c, $back ) . ( null === $c['top'] ? '' : Connections::disconnect_all_button( $c['top'], $back ) ) . '</div>';
+		if ( 1 === count( $all ) && $other !== $slug ) {
+			return $one( $all[0] );
+		}
+		$items = '';
+		foreach ( $all as $c ) {
+			/* translators: 1: an AI app's name, 2: the day it connected. */
+			$items .= sprintf( '<li><p><strong>%s</strong>%s</p>%s</li>', esc_html( $dated ? sprintf( __( '%1$s, connected %2$s', 'ai-with-me' ), $c['app'], self::day( $c['connected'] ) ) : $c['app'] ), $c['outside'] ? ' <span class="aiwm-tag">' . esc_html__( 'Agent sign-in', 'ai-with-me' ) . '</span>' : '', $one( $c ) );
+		}
+		return implode( '', $shared ) . ( $lift ? '<p class="description aiwm-publishing">' . esc_html( reset( $words ) ) . '</p>' : '' ) . '<ul class="aiwm-conn-list">' . $items . '</ul>';
+	}
+
+	/** The lines a connection says of itself: whose account it acts as and, on someone else's, who can reconnect it. */
+	private static function says( array $c ): array {
+		return array_filter( array( self::acts_as( $c ), null !== $c['top'] && get_current_user_id() !== $c['user_id'] ? '<p>' . Connections::reconnect_link( $c ) . '</p>' : '' ) );
 	}
 
 	/** Memory: how many notes, then the viewer's own notes and where they are kept. */
@@ -221,7 +258,9 @@ final class Menu {
 			array() === self::note_stores() ? sprintf( /* translators: %s: "Memory add-on", linked to its page. */ esc_html__( 'Saving notes needs the %s. Once an administrator switches Memory on under Settings, connect your app again so it can save and recall notes.', 'ai-with-me' ), '<a href="https://ai-with-me.com/add-ons/">' . esc_html__( 'Memory add-on', 'ai-with-me' ) . '</a>' ) : esc_html( $text ), // #289: with nothing keeping notes, say what's needed.
 			self::learn_more( esc_html__( 'Apps given memory when they connected can read and add to them. The Memory add-on adds team notes and skills to this tab, for notes your team approves, and Note storage sets where all notes are kept.', 'ai-with-me' ) ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		);
-		printf( '<section id="aiwm-notes" class="aiwm-card aiwm-notes" aria-labelledby="aiwm-notes-h"><h2 id="aiwm-notes-h">%s</h2>', esc_html__( 'Your notes', 'ai-with-me' ) );
+		/* translators: %s: how many notes of their own the viewer has. */
+		$heading = null !== $count && $count > 0 ? sprintf( __( 'Your notes (%s)', 'ai-with-me' ), number_format_i18n( $count ) ) : __( 'Your notes', 'ai-with-me' ); // The count in the heading, as #325's tables do.
+		printf( '<section id="aiwm-notes" class="aiwm-card aiwm-notes" aria-labelledby="aiwm-notes-h"><h2 id="aiwm-notes-h">%s</h2>', esc_html( $heading ) );
 		self::your_notes( $viewer );
 		self::notes();
 		do_action( 'aiwm_notes_page' );
@@ -245,19 +284,13 @@ final class Menu {
 		return '<details class="aiwm-learn' . ( '' === $css_class ? '' : ' ' . esc_attr( $css_class ) ) . '"><summary>' . esc_html__( 'Learn more', 'ai-with-me' ) . '</summary><p>' . $html . '</p></details>';
 	}
 
-	/** "Acts as you (login, role)", or "Acts as <name> (login, role)": whose account the app works as, on every row. */
+	/** "Acts as you (login, role)", or "Acts as <name> (login, role)": whose account the app works as. */
 	private static function acts_as( array $row ): string {
 		$user = get_userdata( (int) $row['user_id'] );
 		$who  = get_current_user_id() === (int) $row['user_id'] ? __( 'you', 'ai-with-me' ) : $row['user'];
 		$also = $user ? implode( ', ', array_filter( array( $user->user_login, self::role_name( $user ) ) ) ) : '';
 		/* translators: 1: "you", or a person's display name, 2: their login and WordPress role (#228: never a display name alone). */
-		return '<span class="aiwm-muted">' . esc_html( ( '' === $also ? sprintf( __( 'Acts as %s', 'ai-with-me' ), $who ) : sprintf( __( 'Acts as %1$s (%2$s)', 'ai-with-me' ), $who, $also ) ) . ( empty( $row['outside'] ) ? '' : ' · ' . __( 'Agent sign-in', 'ai-with-me' ) ) ) . '</span>'; // An agent's own sign-in is marked on its row (#221).
-	}
-
-	/** "Connected <when>", on every row (#237). */
-	private static function connected( string $utc ): string {
-		/* translators: %s: a date and time, with its zone. */
-		return sprintf( __( 'Connected %s', 'ai-with-me' ), self::when( $utc ) ); // Ordinary spaces: it wraps like Last used.
+		return '<p class="aiwm-muted">' . esc_html( '' === $also ? sprintf( __( 'Acts as %s', 'ai-with-me' ), $who ) : sprintf( __( 'Acts as %1$s (%2$s)', 'ai-with-me' ), $who, $also ) ) . '</p>'; // An agent's own sign-in is tagged by its name, under Other.
 	}
 
 	/** A stored UTC time in the site's time zone, with the zone named: every date on these screens, and add-ons' (#237). */
@@ -267,96 +300,46 @@ final class Menu {
 		return in_array( wp_timezone_string(), array( 'UTC', '+00:00' ), true ) ? wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $t ) . ' UTC' : (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ) . ' T', $t );
 	}
 
-	/** A name row's older live grants, folded: whose account, dates, controls, Disconnect; no Reconnect, the newest has it (#221). */
-	private static function older_grants( array $row ): void {
-		$older = array_slice( $row['grants'], 1 );
-		/* translators: %d: how many older connections. */
-		printf( '<details class="aiwm-fold"><summary>%s</summary>', esc_html( sprintf( _n( '%d older connection', '%d older connections', count( $older ), 'ai-with-me' ), count( $older ) ) ) );
-		foreach ( $older as $c ) {
-			printf(
-				'<div class="aiwm-app-row aiwm-folded"><span class="aiwm-app-name">%s%s</span><span class="aiwm-app-when">%s<br>%s</span><span class="aiwm-app-controls">%s</span><span class="aiwm-app-disconnect">%s</span></div>',
-				esc_html( $c['app'] ),
-				self::acts_as( $c ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-				esc_html( self::connected( $c['connected'] ) ),
-				esc_html( Connections::last_used( $c['last_used'] ) ),
-				Connections::row_controls( $c ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-				Connections::disconnect_button( $c ) // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-			);
-		}
-		echo '</details>';
+	/** A stored UTC time's day, in the site's time zone: a connection's line says the day, as the service's does. */
+	private static function day( string $utc ): string {
+		return (string) wp_date( get_option( 'date_format' ), (int) strtotime( $utc . ' UTC' ) );
 	}
 
-	/** Page B: no connection yet, so three steps, and the page moves on by itself once one arrives. */
-	private static function first_run(): void {
-		$apps = Steps::apps();
-		printf(
-			'<div class="aiwm-first" data-aiwm-picker data-aiwm-poll="%s" data-aiwm-nonce="%s"><div class="aiwm-first-title"><h2>%s</h2><p>%s</p></div><ol class="aiwm-first-steps">',
-			esc_url( admin_url( 'admin-ajax.php' ) ),
-			esc_attr( wp_create_nonce( 'aiwm_connected' ) ),
-			esc_html__( 'Bring your AI to your site.', 'ai-with-me' ),
-			esc_html__( 'Three steps. About a minute.', 'ai-with-me' )
-		);
-		printf( '<li><span class="aiwm-step-n">1</span><h2>%s</h2>', esc_html__( 'Pick your app', 'ai-with-me' ) );
-		self::pills( array_keys( $apps ) );
-		$name = '<span data-aiwm-name>' . esc_html( reset( $apps )['name'] ) . '</span>';
-		/* translators: %s: an AI app's name. */
-		printf( '</li><li><span class="aiwm-step-n">2</span><h2>%s</h2>', sprintf( esc_html__( 'Paste this in %s, then come back here', 'ai-with-me' ), $name ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- $name is fixed markup.
-		foreach ( $apps as $slug => $app ) {
-			printf( '<p class="aiwm-muted" data-app="%s"%s>%s</p>', esc_attr( $slug ), array_key_first( $apps ) === $slug ? '' : ' hidden', esc_html( $app['hint'] ) );
-		}
-		printf(
-			'<button type="button" class="aiwm-primary" data-aiwm-copy="%s" data-aiwm-copied="%s">%s</button>',
-			esc_attr( \AIWithMe\Mcp\Server::url() ),
-			esc_attr__( 'Copied', 'ai-with-me' ),
-			esc_html__( 'Copy address', 'ai-with-me' )
-		);
-		$codes = self::qr_codes( array_keys( $apps ), '' );
-		if ( '' !== $codes ) {
-			printf(
-				'<p class="aiwm-small">%s <button type="button" class="aiwm-link" data-aiwm-toggle="aiwm-first-qr">%s</button></p><div id="aiwm-first-qr" hidden>%s</div>',
-				esc_html__( 'On your phone?', 'ai-with-me' ),
-				esc_html__( 'Scan the code', 'ai-with-me' ),
-				$codes // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-			);
-		}
-		printf(
-			'</li><li><span class="aiwm-step-n">3</span><h2>%s</h2><p class="aiwm-muted">%s</p></li></ol><div role="status" class="aiwm-status"><span aria-hidden="true"></span><span>%s</span></div></div>',
-			esc_html__( 'Allow it', 'ai-with-me' ),
-			/* translators: %s: an AI app's name. */
-			sprintf( esc_html__( "You'll see an Allow screen. Choose what %s may do: write drafts, publish, edit anything, or everything you can. No email, no extra user.", 'ai-with-me' ), $name ), // phpcs:ignore WordPress.Security.EscapeOutput -- $name is fixed markup.
-			/* translators: %s: an AI app's name. */
-			'' !== Health::connect_notice() ? esc_html__( 'Fix the sign-in problem above first: no app can connect until then.', 'ai-with-me' ) : sprintf( esc_html__( 'Waiting for %s… this page moves on by itself when it connects.', 'ai-with-me' ), $name ) // phpcs:ignore WordPress.Security.EscapeOutput -- $name is fixed markup; #192: no promise under a blocker.
-		);
+	/** "Last used <day>"; until it has been, "Not used yet" and the day it connected, unless its heading says that day. */
+	private static function used( array $c, bool $dated ): string {
+		/* translators: %s: a day. */
+		return null !== $c['last_used'] ? sprintf( __( 'Last used %s', 'ai-with-me' ), self::day( $c['last_used'] ) ) : ( $dated ? __( 'Not used yet', 'ai-with-me' ) : sprintf( /* translators: %s: a day. */ __( 'Not used yet · connected %s', 'ai-with-me' ), self::day( $c['connected'] ) ) );
 	}
 
-	/** The app pills, from Steps::apps(); the first is chosen. */
-	private static function pills( array $slugs ): void {
-		$apps = Steps::apps();
+	/** The app pills, from Steps::apps(): $chosen is selected, and a connected app's says so. Each is a link to its own pill, so they work with no script. */
+	private static function pills( array $apps, string $chosen, array $mine ): void {
 		echo '<div role="tablist" aria-label="' . esc_attr__( 'AI app', 'ai-with-me' ) . '" class="aiwm-pills">';
-		foreach ( $slugs as $i => $slug ) {
-			printf( '<button type="button" role="tab" class="aiwm-pill" aria-selected="%s" data-aiwm-pick="%s" data-aiwm-label="%s">%s</button>', 0 === $i ? 'true' : 'false', esc_attr( $slug ), esc_attr( $apps[ $slug ]['name'] ), esc_html( $apps[ $slug ]['name'] ) );
+		foreach ( $apps as $slug => $app ) {
+			printf( '<a role="tab" class="aiwm-pill" href="%s" aria-selected="%s" data-aiwm-pick="%s" data-aiwm-label="%s">%s%s</a>', esc_url( self::pill_url( $slug ) ), $chosen === $slug ? 'true' : 'false', esc_attr( $slug ), esc_attr( $app['name'] ), esc_html( $app['name'] ), isset( $mine[ $slug ] ) ? '<span class="aiwm-muted"> ' . esc_html__( '(connected)', 'ai-with-me' ) . '</span>' : '' );
 		}
 		echo '</div>';
 	}
 
 	/**
-	 * One QR code per app with its caption, all but the first hidden. An app whose address is too long for a code gets
+	 * One QR code per app with its caption, all but $chosen's hidden. An app whose address is too long for a code gets
 	 * nothing, caption included; '' when no app has one.
 	 *
 	 * @param list<string> $slugs   App slugs.
-	 * @param string       $caption Escaped caption, or ''.
+	 * @param string       $chosen  The chosen app's slug.
+	 * @param string       $caption Escaped caption.
 	 */
-	private static function qr_codes( array $slugs, string $caption ): string {
+	private static function qr_codes( array $slugs, string $chosen, string $caption ): string {
 		$out = '';
-		foreach ( $slugs as $i => $slug ) {
+		foreach ( $slugs as $slug ) {
 			$svg  = Steps::qr( $slug );
-			$out .= '' === $svg ? '' : sprintf( '<div class="aiwm-qr" data-app="%s"%s>%s%s</div>', esc_attr( $slug ), 0 === $i ? '' : ' hidden', $svg, '' === $caption ? '' : '<div class="aiwm-qr-caption">' . $caption . '</div>' );
+			$out .= '' === $svg ? '' : sprintf( '<div class="aiwm-qr" data-app="%s"%s>%s<div class="aiwm-qr-caption">%s</div></div>', esc_attr( $slug ), $chosen === $slug ? '' : ' hidden', $svg, $caption );
 		}
 		return $out;
 	}
 
-	/** The most notes the list shows, newest first. */
-	private const NOTES_SHOWN = 50;
+	/** The notes the list shows, newest first, before its "Show all" link (#325), and the most it reads when asked. */
+	private const NOTES_SHOWN = 20;
+	private const NOTES_ALL   = 1000;
 
 	/**
 	 * The stores of the switched-on features that keep notes, or null when one uses a store other than the site's own
@@ -399,31 +382,34 @@ final class Menu {
 	}
 
 	/**
-	 * $viewer's newest notes, newest first, one more than the list shows so it can say there are more; or null when
-	 * they cannot be read here (as notes_count()).
+	 * $viewer's newest notes, newest first, up to $limit; or null when they cannot be read here (as notes_count()).
 	 *
 	 * @return list<\AIWithMe\Store\Record>|null
 	 */
-	private static function notes_list( int $viewer ): ?array {
+	private static function notes_list( int $viewer, int $limit ): ?array {
 		$stores = self::note_stores();
 		if ( null === $stores || array() === $stores ) {
 			return null;
 		}
 		$notes = array();
 		foreach ( $stores as $store ) {
-			$found = $store->query( array( 'owner' => $viewer ), self::NOTES_SHOWN + 1 );
+			$found = $store->query( array( 'owner' => $viewer ), $limit );
 			if ( is_wp_error( $found ) ) {
 				return null;
 			}
 			$notes = array_merge( $notes, $found );
 		}
 		usort( $notes, static fn( $a, $b ) => strcmp( $b->updated, $a->updated ) );
-		return array_slice( $notes, 0, self::NOTES_SHOWN + 1 );
+		return array_slice( $notes, 0, $limit );
 	}
 
-	/** Your notes: the viewer's own, newest first, each with its text, topics and date; or why there are none. */
+	/**
+	 * Your notes (#325): the viewer's own as a table, newest first, one row each with its first line, topics, the app
+	 * that saved it and when; the row opens to the whole note. Past NOTES_SHOWN, "Show all", with no script.
+	 */
 	private static function your_notes( int $viewer ): void {
-		$notes = self::notes_list( $viewer );
+		$all   = isset( $_GET['all'] ) && 'notes' === sanitize_key( wp_unslash( $_GET['all'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which list to show in full, nothing more.
+		$notes = self::notes_list( $viewer, $all ? self::NOTES_ALL : self::NOTES_SHOWN + 1 );
 		if ( null === $notes ) {
 			echo '<p>' . esc_html( array() === self::note_stores() ? __( 'No notes yet.', 'ai-with-me' ) : __( 'Your notes cannot be listed here.', 'ai-with-me' ) ) . '</p>'; // #192: none on yet is no notes, not an error
 			return;
@@ -434,18 +420,32 @@ final class Menu {
 		}
 		global $wpdb;
 		$live = $wpdb->get_col( $wpdb->prepare( 'SELECT client_name FROM %i WHERE user_id = %d AND revoked_at IS NULL', $wpdb->prefix . Plugin::PREFIX . 'grants', $viewer ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the apps this person still has, so a note can say its connection ended.
-		echo '<ul class="aiwm-notes-list">';
-		foreach ( array_slice( $notes, 0, self::NOTES_SHOWN ) as $note ) {
-			$topics = is_array( $note->fields['topics'] ?? null ) ? implode( ', ', $note->fields['topics'] ) : '';
-			$date   = self::when( $note->updated ); // With its time and zone: the app writes a body in its person's own day (#237).
+		$head = array( __( 'Note', 'ai-with-me' ), __( 'Topics', 'ai-with-me' ), __( 'Saved by', 'ai-with-me' ), __( 'Saved', 'ai-with-me' ) );
+		echo '<div class="aiwm-scroll" id="aiwm-notes-list"><table class="widefat striped aiwm-table"><thead><tr><th scope="col">' . implode( '</th><th scope="col">', array_map( 'esc_html', $head ) ) . '</th></tr></thead><tbody>';
+		foreach ( array_slice( $notes, 0, $all ? self::NOTES_ALL : self::NOTES_SHOWN ) as $note ) {
+			$line = trim( (string) strtok( trim( $note->body ), "\n" ) );
+			$src  = is_string( $note->fields['source'] ?? null ) ? $note->fields['source'] : '';
 			/* translators: %s: the AI app that saved the note. */
-			$by = is_string( $note->fields['source'] ?? null ) && '' !== $note->fields['source'] ? sprintf( in_array( $note->fields['source'], $live, true ) ? __( 'Saved by %s', 'ai-with-me' ) : __( 'Saved by %s, no longer connected', 'ai-with-me' ), $note->fields['source'] ) : '';
-			printf( '<li><p class="aiwm-note-text">%s</p><p class="aiwm-muted">%s</p></li>', esc_html( $note->body ), esc_html( implode( ' · ', array_filter( array( $topics, $date, $by ) ) ) ) );
+			$by = '' === $src ? '' : ( in_array( $src, $live, true ) ? $src : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) );
+			printf(
+				'<tr><td data-label="%1$s"><p class="aiwm-note-line">%2$s</p><details class="aiwm-open"><summary>%3$s</summary><p class="aiwm-note-text">%4$s</p></details></td><td data-label="%5$s">%6$s</td><td data-label="%7$s">%8$s</td><td data-label="%9$s" class="aiwm-muted">%10$s</td></tr>',
+				esc_attr( $head[0] ),
+				esc_html( mb_strlen( $line ) > 90 ? rtrim( mb_substr( $line, 0, 89 ) ) . '…' : $line ),
+				esc_html__( 'Read it all', 'ai-with-me' ),
+				esc_html( $note->body ),
+				esc_attr( $head[1] ),
+				esc_html( is_array( $note->fields['topics'] ?? null ) ? implode( ', ', $note->fields['topics'] ) : '' ),
+				esc_attr( $head[2] ),
+				esc_html( $by ),
+				esc_attr( $head[3] ),
+				esc_html( self::when( $note->updated ) ) // With its time and zone: the app writes a body in its person's own day (#237).
+			);
 		}
-		echo '</ul>';
-		if ( count( $notes ) > self::NOTES_SHOWN ) {
-			/* translators: %d: how many notes are shown. */
-			echo '<p>' . esc_html( sprintf( __( 'Showing your newest %d.', 'ai-with-me' ), self::NOTES_SHOWN ) ) . '</p>';
+		echo '</tbody></table></div>';
+		$count = self::notes_count( $viewer );
+		if ( ! $all && count( $notes ) > self::NOTES_SHOWN ) {
+			/* translators: %s: how many notes there are. */
+			printf( '<p><a href="%s#aiwm-notes-list">%s</a></p>', esc_url( add_query_arg( 'all', 'notes', self::url( 'memory' ) ) ), esc_html( null === $count ? __( 'Show all', 'ai-with-me' ) : sprintf( __( 'Show all %s', 'ai-with-me' ), number_format_i18n( $count ) ) ) );
 		}
 	}
 

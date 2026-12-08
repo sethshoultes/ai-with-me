@@ -31,7 +31,6 @@ final class Connections {
 		add_action( 'admin_post_aiwm_disconnect_all', array( self::class, 'handle_disconnect_all' ) );
 		add_action( 'admin_post_aiwm_features', array( self::class, 'handle_features' ) );
 		add_action( 'admin_post_aiwm_publish_undo', array( self::class, 'handle_undo' ) );
-		add_action( 'wp_ajax_aiwm_connected', array( self::class, 'handle_connected' ) );
 		add_action( 'admin_post_aiwm_role', array( self::class, 'handle_role' ) );
 		add_action( 'admin_post_aiwm_levels', array( self::class, 'handle_levels' ) );
 		add_action( 'admin_post_aiwm_open_publishing', array( self::class, 'handle_open_publishing' ) );
@@ -54,7 +53,7 @@ final class Connections {
 	 * Every control acts on exactly what it shows, down to the grant, so each live grant is its own row: its id, tools,
 	 * role, levels, use and gate, opens (Let it publish could open it), and count, how many of its client's live grants
 	 * are no newer than it (what its Disconnect revokes). A name row is the newest grant of that name, plus grants (that
-	 * one first, then every older grant of the name, shown folded) and total, how many grants "Disconnect all" removes.
+	 * one first, then every older grant of the name) and total, how many grants "Disconnect all" removes.
 	 *
 	 * @return list<array{grant_id: int, user_id: int, app: string, user: string, client: string, connected: string, last_used: ?string, abilities: string[], role: string, gate: bool, opens: bool, reconnect: string[], count: int, grants: list<array>, total: int}>
 	 */
@@ -93,7 +92,7 @@ final class Connections {
 				'last_used' => null === $g->last_used ? null : (string) $g->last_used,
 				'abilities' => Features::for_grant( $served, Ceiling::can_publish( (string) $g->role ) ? $g->publish_on : null, Settings::served( $g->settings_on, (string) $g->role, (int) $g->user_id, (bool) $g->outside ) ),
 				'role'      => (string) $g->role,
-				'memory'    => Levels::holds_memory( $approved ),
+				'leveled'   => Levels::holds_levels( $approved ),
 				'levels'    => Levels::decode( $g->memory_levels ),
 				'gate'      => null !== $g->publish_on,
 				'opens'     => Ceiling::can_publish( (string) $g->role ),
@@ -425,52 +424,26 @@ final class Connections {
 		self::finish( Publish::undo( $id, get_current_user_id() ), 'undone' );
 	}
 
-	/** Whether the viewer has a live connection; for an administrator, whether anyone has. */
-	public static function has_live( int $viewer_id ): bool {
-		if ( ! self::may_view( $viewer_id ) ) {
-			return false;
-		}
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE revoked_at IS NULL AND (%d = 1 OR user_id = %d) LIMIT 1', self::table(), (int) user_can( $viewer_id, 'manage_options' ), $viewer_id ) );
-	}
-
-	/** On wp_ajax_aiwm_connected: the first-run page asks this every few seconds, and moves on once it says true. */
-	public static function handle_connected(): void {
-		check_ajax_referer( 'aiwm_connected' );
-		if ( ! current_user_can( 'edit_posts' ) ) {
-			wp_send_json_error( null, 403 );
-		}
-		wp_send_json_success( array( 'connected' => self::has_live( get_current_user_id() ) ) );
-	}
-
-	/** "Last used <when>", or "Never used". */
-	public static function last_used( ?string $gmt ): string {
-		/* translators: %s: a date and time, with its zone. */
-		return null === $gmt ? __( 'Never used', 'ai-with-me' ) : sprintf( __( 'Last used %s', 'ai-with-me' ), Menu::when( $gmt ) );
-	}
-
 	/** The row's controls, escaped: May do, Can see and where publishing stands, for a $row as rows() returns it. */
-	public static function row_controls( array $row ): string {
+	public static function row_controls( array $row, bool $say_publishing = true ): string {
 		ob_start();
 		self::role_select( $row );
-		if ( $row['memory'] && Features::is_on( 'memory' ) ) {
+		if ( $row['leveled'] && Levels::feature_on() ) {
 			self::levels_ticks( $row );
-		} elseif ( Features::is_on( 'memory' ) ) {
+		} elseif ( Levels::feature_on() ) {
 			printf( '<span class="description aiwm-why">%s</span> ', esc_html__( "Can't use notes: it wasn't given memory when it connected. Connect it again to add it.", 'ai-with-me' ) );
 		}
 		// Every row says where publishing stands, and why when it can't; only its own person may let it publish.
-		if ( Features::is_on( 'publish' ) ) {
-			$can    = $row['opens'] && user_can( $row['user_id'], 'publish_posts' ); // Short, on every row; Learn more says why once (#175).
-			$theirs = $can && ! $row['gate'] && get_current_user_id() !== $row['user_id']; // Someone else's app says who can (#208).
-			/* translators: %s: the person the app acts as. */
-			printf( '<span class="description aiwm-publishing">%s', esc_html( $can && $row['gate'] ? __( 'Can publish.', 'ai-with-me' ) : ( $theirs ? sprintf( __( "Can't publish yet. Only %s can let it publish.", 'ai-with-me' ), $row['user'] ) : __( "Can't publish yet.", 'ai-with-me' ) ) ) );
+		$can    = $row['opens'] && user_can( $row['user_id'], 'publish_posts' ); // Short, on every row; Learn more says why once (#175).
+		$theirs = $can && ! $row['gate'] && get_current_user_id() !== $row['user_id']; // Someone else's app says who can (#208).
+		if ( Features::is_on( 'publish' ) && ( $say_publishing || $row['gate'] || ( $can && ! $theirs ) ) ) { // Nothing left to say or press: no line.
+			printf( '<span class="description aiwm-publishing">%s', $say_publishing ? esc_html( self::publishing_words( $row ) ) : '' ); // A list says words all its items share once, above it (#317).
 			if ( $row['gate'] ) { // Both ways, asked on the page (#237).
 				echo ' ';
-				self::button( 'aiwm_close_publishing', $row['grant_id'], __( 'Stop publishing', 'ai-with-me' ), 'aiwm-text-button', __( 'It goes back to leaving drafts. Posts it already published or scheduled stay as they are; undo them under More.', 'ai-with-me' ) );
+				self::button( 'aiwm_close_publishing', $row, __( 'Stop publishing', 'ai-with-me' ), 'aiwm-text-button', __( 'It goes back to leaving drafts. Posts it already published or scheduled stay as they are; undo them under More.', 'ai-with-me' ) );
 			} elseif ( $can && ! $theirs ) {
 				echo ' ';
-				self::button( 'aiwm_open_publishing', $row['grant_id'], __( 'Let it publish', 'ai-with-me' ), 'aiwm-text-button', __( 'It can then publish and schedule its own posts under your name, when you ask it to. Each post it publishes is listed under More, with Undo.', 'ai-with-me' ) );
+				self::button( 'aiwm_open_publishing', $row, __( 'Let it publish', 'ai-with-me' ), 'aiwm-text-button', __( 'It can then publish and schedule its own posts under your name, when you ask it to. Each post it publishes is listed under More, with Undo.', 'ai-with-me' ) );
 			}
 			echo '</span> ';
 		}
@@ -486,13 +459,21 @@ final class Connections {
 			};
 			printf( '<span class="description aiwm-settings">%s ', esc_html( $text ) );
 			if ( $row['settings'] ) {
-				self::button( 'aiwm_close_settings', $row['grant_id'], __( 'Stop', 'ai-with-me' ), 'aiwm-text-button' );
+				self::button( 'aiwm_close_settings', $row, __( 'Stop', 'ai-with-me' ), 'aiwm-text-button' );
 			} elseif ( $mine && $row['admin_app'] ) {
-				self::button( 'aiwm_open_settings', $row['grant_id'], __( 'Let it change settings', 'ai-with-me' ), 'aiwm-text-button', __( "It can switch AI With Me's own settings off. It can't switch any on, and can't touch publishing, WordPress settings, users, plugins or other apps. Every change is listed under More, with Undo.", 'ai-with-me' ) );
+				self::button( 'aiwm_open_settings', $row, __( 'Let it change settings', 'ai-with-me' ), 'aiwm-text-button', __( "It can switch AI With Me's own settings off. It can't switch any on, and can't touch publishing, WordPress settings, users, plugins or other apps. Every change is listed under More, with Undo.", 'ai-with-me' ) );
 			}
 			echo '</span> ';
 		}
 		return (string) ob_get_clean();
+	}
+
+	/** Where publishing stands for a $row as rows() returns it, in words; '' while publishing is off site-wide. */
+	public static function publishing_words( array $row ): string {
+		$can    = $row['opens'] && user_can( $row['user_id'], 'publish_posts' );
+		$theirs = $can && ! $row['gate'] && get_current_user_id() !== $row['user_id'];
+		/* translators: %s: the person the app acts as. */
+		return ! Features::is_on( 'publish' ) ? '' : ( $can && $row['gate'] ? __( 'Can publish.', 'ai-with-me' ) : ( $theirs ? sprintf( __( "Can't publish yet. Only %s can let it publish.", 'ai-with-me' ), $row['user'] ) : __( "Can't publish yet.", 'ai-with-me' ) ) );
 	}
 
 	/** Reconnect (#228): its own person ends this connection, so the app signs in again with the Allow screen; else who can. */
@@ -509,7 +490,7 @@ final class Connections {
 		/* translators: %s: the tools' names, as a list. The row already names the app. */
 		$label = sprintf( __( 'Reconnect to add %s', 'ai-with-me' ), $tools );
 		ob_start();
-		self::button( 'aiwm_reconnect', $row['grant_id'], $label, 'aiwm-reconnect', self::reconnect_ask( $row['app'] ) );
+		self::button( 'aiwm_reconnect', $row, $label, 'aiwm-reconnect', self::reconnect_ask( $row['app'] ) );
 		return (string) ob_get_clean();
 	}
 
@@ -519,7 +500,7 @@ final class Connections {
 			return '';
 		}
 		ob_start();
-		self::button( 'aiwm_reconnect', $row['grant_id'], __( 'Reconnect', 'ai-with-me' ), 'aiwm-text-button', self::reconnect_ask( $row['app'] ) );
+		self::button( 'aiwm_reconnect', $row, __( 'Reconnect', 'ai-with-me' ), 'aiwm-text-button', self::reconnect_ask( $row['app'] ) );
 		return (string) ob_get_clean();
 	}
 
@@ -530,44 +511,33 @@ final class Connections {
 	}
 
 	/**
-	 * Disconnect for a grant's row, escaped: it revokes that client's grants up to this one, so the browser asks first,
-	 * with the count when that is more than one.
+	 * Disconnect for one connection, escaped: it revokes that client's grants up to this one, so it asks on the page first,
+	 * with the count when that is more than one; Cancel goes back to $back.
 	 */
-	public static function disconnect_button( array $row ): string {
-		$ask = ( $row['count'] > 1
-			/* translators: 1: how many connections, 2: an AI app's name. */
-			? sprintf( __( 'This ends %1$d %2$s connections: this one shares its app registration with the others.', 'ai-with-me' ), $row['count'], $row['app'] )
-			/* translators: %s: an AI app's name. */
-			: sprintf( __( "This ends %s's connection.", 'ai-with-me' ), $row['app'] ) ) . ' ' . self::come_back( $row['app'] );
-		ob_start();
-		self::button( 'aiwm_disconnect', $row['grant_id'], __( 'Disconnect', 'ai-with-me' ), 'aiwm-text-button aiwm-danger', $ask );
-		return (string) ob_get_clean();
+	public static function disconnect_button( array $row, string $back ): string {
+		/* translators: 1: how many connections, 2: an AI app's name. */
+		$why = $row['count'] > 1 ? sprintf( __( 'This ends %1$d %2$s connections: this one shares its app registration with the others.', 'ai-with-me' ), $row['count'], $row['app'] ) : '';
+		return self::confirm( 'aiwm_disconnect', $row, __( 'Disconnect', 'ai-with-me' ), $why, $back );
 	}
 
-	/** After a Disconnect the row is gone, so its ask says what stays and the way back (#237). */
-	private static function come_back( string $app ): string {
+	/** "Disconnect all <name>" for a name row with more than one client, escaped, asked with the count that goes; '' otherwise. */
+	public static function disconnect_all_button( array $row, string $back ): string {
+		/* translators: 1: how many connections, 2: an AI app's name. */
+		$why = sprintf( __( 'This ends all %1$d %2$s connections.', 'ai-with-me' ), $row['total'], $row['app'] );
 		/* translators: %s: an AI app's name. */
-		return sprintf( __( 'Your notes stay. To connect again, use AI With Me in %s, or Connect an AI app.', 'ai-with-me' ), $app );
+		return $row['total'] < 2 ? '' : self::confirm( 'aiwm_disconnect_all', $row, sprintf( __( 'Disconnect all %s', 'ai-with-me' ), $row['app'] ), $why, $back );
 	}
 
 	/**
-	 * "Disconnect all <name>" for a name row with more than one client, escaped; '' otherwise. It asks first, with the
-	 * count of connections that go.
+	 * A disconnect asked on the page, as the service's: a red outline button opens $why and the service's line, "Yes,
+	 * disconnect" (the nonce-checked POST) and Cancel, a link to $back that closes it with no script. A $why is said only
+	 * when more than one connection ends, so the line then says "them".
 	 */
-	public static function disconnect_all_button( array $row ): string {
-		if ( $row['total'] < 2 ) {
-			return '';
-		}
+	private static function confirm( string $action, array $row, string $label, string $why, string $back ): string {
 		ob_start();
-		self::button(
-			'aiwm_disconnect_all',
-			$row['grant_id'],
-			/* translators: %s: an AI app's name. */
-			sprintf( __( 'Disconnect all %s', 'ai-with-me' ), $row['app'] ),
-			'aiwm-text-button aiwm-danger',
-			/* translators: 1: how many connections, 2: an AI app's name. */
-			sprintf( __( 'This ends all %1$d %2$s connections.', 'ai-with-me' ), $row['total'], $row['app'] ) . ' ' . self::come_back( $row['app'] )
-		);
+		printf( '<details class="aiwm-confirm"><summary>%s</summary><span class="aiwm-ask-text">%s</span> ', esc_html( $label ), esc_html( '' === $why ? __( 'It stops at once. You can connect it again any time.', 'ai-with-me' ) : $why . ' ' . __( 'They stop at once. You can connect them again any time.', 'ai-with-me' ) ) );
+		self::button( $action, $row, __( 'Yes, disconnect', 'ai-with-me' ), 'aiwm-danger' );
+		printf( '<a class="aiwm-cancel" href="%s">%s</a></details>', esc_url( $back ), esc_html__( 'Cancel', 'ai-with-me' ) );
 		return (string) ob_get_clean();
 	}
 
@@ -581,9 +551,10 @@ final class Connections {
 		);
 		$id     = 'aiwm-role-' . $row['grant_id'];
 		printf(
-			'<form method="post" action="%s" class="aiwm-role" data-aiwm-role style="display:inline"><input type="hidden" name="action" value="aiwm_role"><input type="hidden" name="grant_id" value="%d"><label for="%s">%s</label> <select id="%s" name="role">',
+			'<form method="post" action="%s" class="aiwm-role" data-aiwm-role style="display:inline"><input type="hidden" name="action" value="aiwm_role"><input type="hidden" name="grant_id" value="%d">%s<label for="%s">%s</label> <select id="%s" name="role">',
 			esc_url( admin_url( 'admin-post.php' ) ),
 			(int) $row['grant_id'],
+			self::app_field( $row ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 			esc_attr( $id ),
 			esc_html__( 'May do', 'ai-with-me' ),
 			esc_attr( $id )
@@ -606,10 +577,11 @@ final class Connections {
 	/** "Can see": the connection's memory levels as ticks in their own form, saved on change by admin.js. */
 	private static function levels_ticks( array $row ): void {
 		printf(
-			'<form method="post" action="%s" class="aiwm-levels" data-aiwm-role data-aiwm-none="%s"><input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="%d"><span>%s</span><span class="aiwm-ticks">',
+			'<form method="post" action="%s" class="aiwm-levels" data-aiwm-role data-aiwm-none="%s"><input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="%d">%s<span>%s</span><span class="aiwm-ticks">',
 			esc_url( admin_url( 'admin-post.php' ) ),
 			esc_attr( Consent::no_levels() ),
 			(int) $row['grant_id'],
+			self::app_field( $row ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 			esc_html__( 'Uses notes. Can see', 'ai-with-me' )
 		);
 		foreach ( Levels::labels() as $level => $label ) {
@@ -629,19 +601,27 @@ final class Connections {
 	/**
 	 * A one-button form for an admin-post action on one id, with its nonce. $confirm, when given, is asked on the page first:
 	 * the button opens it, with the real button under it. A browser dialog sent nothing when an AI browser dismissed it (#228).
+	 * Given a box row rather than an id, it also carries the row's pill, so the page comes back to it.
 	 */
-	public static function button( string $action, int $grant_id, string $label, string $css_class = 'button', string $confirm = '' ): void {
+	public static function button( string $action, int|array $grant, string $label, string $css_class = 'button', string $confirm = '' ): void {
+		$grant_id = is_array( $grant ) ? (int) $grant['grant_id'] : $grant;
 		if ( '' !== $confirm ) {
 			printf( '<details class="aiwm-ask"><summary class="%s">%s</summary><span class="aiwm-ask-text">%s</span> ', esc_attr( $css_class ), esc_html( $label ), esc_html( $confirm ) );
 		}
 		printf(
-			'<form method="post" action="%s" style="display:inline"><input type="hidden" name="action" value="%s"><input type="hidden" name="grant_id" value="%d">',
+			'<form method="post" action="%s" style="display:inline"><input type="hidden" name="action" value="%s"><input type="hidden" name="grant_id" value="%d">%s',
 			esc_url( admin_url( 'admin-post.php' ) ),
 			esc_attr( $action ),
-			(int) $grant_id
+			(int) $grant_id,
+			is_array( $grant ) ? self::app_field( $grant ) : '' // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		);
 		wp_nonce_field( $action . '_' . $grant_id );
 		printf( '<button type="submit" class="%s">%s</button></form>%s ', esc_attr( $css_class ), esc_html( $label ), '' === $confirm ? '' : '</details>' );
+	}
+
+	/** The pill a box row's form came from, as a hidden field, so finish() returns to it; '' outside the box. */
+	private static function app_field( array $row ): string {
+		return empty( $row['pill'] ) ? '' : '<input type="hidden" name="app" value="' . esc_attr( $row['pill'] ) . '">';
 	}
 
 	public static function features_form(): void {
@@ -667,7 +647,7 @@ final class Connections {
 				checked( Features::is_on( $f['id'] ), true, false ),
 				esc_html( $f['consent'] ),
 				esc_html( $from ),
-				'publish' === $f['id'] ? ' <a href="' . esc_url( Menu::url( 'apps' ) ) . '">' . esc_html__( 'See whether each app can publish', 'ai-with-me' ) . '</a>' : ( 'settings' === $f['id'] ? ' ' . esc_html__( 'Off until you tick it. Then, under Your AI apps, an administrator can let their own app switch AI With Me\'s features off.', 'ai-with-me' ) : '' )
+				'publish' === $f['id'] ? ' <a href="' . esc_url( Menu::url( 'apps' ) ) . '">' . esc_html__( 'See whether each app can publish', 'ai-with-me' ) . '</a>' : ( 'settings' === $f['id'] ? ' ' . esc_html__( 'Off until you tick it. Then, under Your AI apps, an administrator can let their own app switch AI With Me\'s settings off.', 'ai-with-me' ) : '' )
 			);
 		}
 		echo '</tbody></table>';
@@ -734,6 +714,10 @@ final class Connections {
 		);
 		if ( is_int( $result ) ) {
 			$args['aiwm_n'] = $result;
+		}
+		$pill = false === $args['tab'] ? Menu::pill( wp_unslash( $_POST['app'] ?? '' ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- the caller checked the nonce; pill() sanitizes and keeps only a listed app.
+		if ( '' !== $pill ) {
+			$args['app'] = $pill; // Back to the pill the action came from.
 		}
 		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
 		exit;

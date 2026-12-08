@@ -121,6 +121,19 @@ class LevelsTest extends WP_UnitTestCase {
 		$this->assertSame( array(), self::access( $this->grant( array( 'public', 'private' ), $read ) )->memory_levels );
 	}
 
+	public function test_a_grant_with_tasks_and_no_memory_holds_its_own_levels_and_no_more(): void {
+		$tasks = array(
+			array(
+				'provider'    => 'ai-with-me-tasks/ai-with-me-tasks.php',
+				'feature'     => 'tasks',
+				'name'        => 'ai-with-me-tasks/task-add',
+				'destructive' => false,
+			),
+		);
+		$this->assertSame( array( 'private' ), self::access( $this->grant( array( 'private' ), $tasks ) )->memory_levels );
+		$this->assertSame( array( 'public' ), self::access( $this->grant( array( 'public' ), $tasks ) )->memory_levels, 'only what was picked' );
+	}
+
 	public function test_a_garbled_stored_list_reads_as_public_only(): void {
 		global $wpdb;
 		$g = $this->grant( array( 'public', 'private' ) );
@@ -169,7 +182,7 @@ class LevelsTest extends WP_UnitTestCase {
 		$request->set_header( 'Authorization', 'Bearer ' . $token );
 		$this->assertTrue( BearerAuth::transport_permission( $request ) );
 		$this->assertSame( array( 'private' ), Connection::memory_levels() );
-		$this->assertSame( array( 'grant_id', 'client_name' ), array_keys( Connection::current() ), 'current() reports what it did before' );
+		$this->assertSame( array( 'grant_id', 'client_name', 'client_id' ), array_keys( Connection::current() ), 'current() reports what it did before, plus the client id, and never the levels' );
 	}
 
 	public function test_every_level_only_on_a_wp_admin_screen(): void {

@@ -24,11 +24,10 @@ final class Steps {
 	private const FALLBACK = 'other';
 
 	/**
-	 * Slug => name, A to Z with Other last, the three steps, the one-line hint the first-run page shows, and an optional
-	 * note shown under the steps. A step that only works on the web says "(on the web)"; `text` in backticks
-	 * shows as code.
+	 * Slug => name, A to Z with Other last, the three steps, and an optional note shown under the steps. A step that only
+	 * works on the web says "(on the web)"; `text` in backticks shows as code.
 	 *
-	 * @return array<string,array{name:string,steps:list<string>,hint:string,note?:string}>
+	 * @return array<string,array{name:string,steps:list<string>,note?:string}>
 	 */
 	public static function apps(): array {
 		$paste = __( 'Paste the address below.', 'ai-with-me' );
@@ -37,50 +36,42 @@ final class Steps {
 			'chatgpt'     => array(
 				'name'  => 'ChatGPT',
 				'steps' => array( __( 'In ChatGPT (on the web), open Settings, then Apps and Connectors, turn on Developer mode, then Create.', 'ai-with-me' ), $paste, $allow ),
-				'hint'  => __( 'On the web: Settings, then Apps and Connectors, with Developer mode on, then Create.', 'ai-with-me' ),
 			),
 			'claude'      => array(
 				'name'  => 'Claude',
 				'steps' => array( __( 'In Claude on the web or desktop, open Settings, then Connectors, then Add custom connector.', 'ai-with-me' ), $paste, $allow ),
-				'hint'  => __( 'On the web or desktop: Settings, then Connectors, then Add custom connector.', 'ai-with-me' ),
 				'note'  => __( "Anthropic's AI app, on the web, desktop and phone. Once added on the web, it shows in the phone app.", 'ai-with-me' ),
 			),
 			'claude-code' => array(
 				'name'  => 'Claude Code',
 				/* translators: %s: the connector address. */
 				'steps' => array( sprintf( __( 'In your terminal run: claude mcp add --transport http aiwm %s', 'ai-with-me' ), Server::url() ), __( 'Run /mcp in Claude Code and pick aiwm.', 'ai-with-me' ), $allow ),
-				'hint'  => __( 'In your terminal: claude mcp add --transport http aiwm, then this address. Then run /mcp in Claude Code.', 'ai-with-me' ),
 				'note'  => __( "Anthropic's coding tool, in a terminal.", 'ai-with-me' ),
 			),
 			'codex'       => array(
 				'name'  => 'Codex',
 				/* translators: %s: the connector address. */
 				'steps' => array( sprintf( __( 'In a terminal, run: `codex mcp add ai-with-me --url %s`', 'ai-with-me' ), Server::url() ), __( "Run `codex mcp login ai-with-me`. A browser opens this site: sign in and you'll see an Allow screen.", 'ai-with-me' ), __( 'Pick what Codex may do. Done.', 'ai-with-me' ) ),
-				'hint'  => __( 'In a terminal: codex mcp add ai-with-me --url, then this address. Then run codex mcp login ai-with-me.', 'ai-with-me' ),
 				'note'  => __( "OpenAI's coding tool, in a terminal.", 'ai-with-me' ),
 			),
 			'gemini'      => array(
 				'name'  => 'Gemini',
 				'steps' => array( __( 'On gemini.google.com, open Apps, then add a custom app with the address below.', 'ai-with-me' ), $allow, __( 'Pick what Gemini may do. Done.', 'ai-with-me' ) ),
-				'hint'  => __( 'On gemini.google.com: Apps, then add a custom app with this address.', 'ai-with-me' ),
 				'note'  => __( 'Web only; then it works in the Gemini phone app.', 'ai-with-me' ),
 			),
 			'grok'        => array(
 				'name'  => 'Grok',
 				'steps' => array( __( 'On grok.com (on the web), open Connectors, then New Connector, then Custom.', 'ai-with-me' ), $paste, $allow ),
-				'hint'  => __( 'On grok.com: Connectors, then New Connector, then Custom.', 'ai-with-me' ),
 			),
 			'muse'        => array(
 				'name'      => 'Muse',
 				/* translators: %s: the connector address. */
 				'steps'     => array( sprintf( __( 'In Muse, ask: "Create a custom connector for %s"', 'ai-with-me' ), Server::url() ), __( "Muse opens this site: sign in and you'll see an Allow screen.", 'ai-with-me' ), __( 'Pick what Muse may do. Done.', 'ai-with-me' ) ),
-				'hint'      => __( "Muse is Meta's AI app. In it: Connectors, then Add custom connector.", 'ai-with-me' ),
 				'callbacks' => array( \AIWithMe\OAuth\Redirects::MUSE ),
 			),
 			'other'       => array(
 				'name'  => __( 'Other', 'ai-with-me' ),
 				'steps' => array( __( 'Find "add MCP server" or "custom connector" in your app.', 'ai-with-me' ), $paste, $allow ),
-				'hint'  => __( 'Find "add MCP server" or "custom connector" in your app.', 'ai-with-me' ),
 			),
 		);
 	}
@@ -199,7 +190,7 @@ final class Steps {
 		return '' === $note ? '' : sprintf( '<p class="aiwm-step-note" data-app="%s"%s>%s</p>', esc_attr( $slug ), $shown ? '' : ' hidden', esc_html( $note ) );
 	}
 
-	/** $slug's Client ID line (Muse message 62), hidden unless $shown; '' when none. Only the signed-in Connect card $make s it. */
+	/** $slug's Client ID line (Muse message 62), hidden unless $shown; '' when none. Only the signed-in Your AI apps box $make s it. */
 	public static function client_id( string $slug, bool $shown, bool $make = false ): string {
 		$app = self::apps()[ $slug ];
 		$id  = isset( $app['callbacks'] ) ? Clients::site_client( $app['name'], $app['callbacks'], $make ) : null;

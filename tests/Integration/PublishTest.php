@@ -70,11 +70,13 @@ class PublishTest extends WP_UnitTestCase {
 
 	/** Signs a connection in the way MCP sign-in does, or clears it. */
 	private static function sign_in( ?int $grant_id, string $app = 'Example App' ): void {
+		global $wpdb;
 		( new ReflectionProperty( BearerAuth::class, 'connection' ) )->setValue(
 			null,
 			null === $grant_id ? null : array(
 				'grant_id'    => $grant_id,
 				'client_name' => $app,
+				'client_id'   => (string) $wpdb->get_var( $wpdb->prepare( 'SELECT client_id FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $grant_id ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the grant's own client id, as sign-in sets it.
 			)
 		);
 	}
@@ -836,7 +838,7 @@ class PublishTest extends WP_UnitTestCase {
 		$name  = esc_html( get_userdata( $this->author )->display_name );
 		$hint  = 'To have an app act as you, connect it again while signed in as yourself.';
 		$admin = $this->page_as( $this->admin );
-		$this->assertStringContainsString( '<span class="aiwm-muted">Acts as ' . $name . ' (' . esc_html( get_userdata( $this->author )->user_login ) . ', Author)</span>', $admin, 'someone else\'s row: the name and that account\'s role (#188)' );
+		$this->assertStringContainsString( '<p class="aiwm-muted">Acts as ' . $name . ' (' . esc_html( get_userdata( $this->author )->user_login ) . ', Author)</p>', $admin, 'someone else\'s row: the name and that account\'s role (#188)' );
 		$this->assertSame( 1, substr_count( $admin, $hint ), 'the reconnect hint is said once, behind Learn more, not per row (#175 designer)' );
 		$this->assertStringNotContainsString( 'greyed out because', $admin, 'the greyed-role reason is said once, behind Learn more, not per row (#175 designer)' );
 		$this->assertSame( 1, substr_count( $admin, 'A greyed role under May do is above what the app&#039;s person can do.' ) );
@@ -1043,6 +1045,15 @@ class PublishTest extends WP_UnitTestCase {
 		return Tokens::create_grant( $client_id, $user, Features::approvals( Features::listed() ), \AIWithMe\OAuth\Ceiling::highest( $user ), array( 'public' ) );
 	}
 
+	public function test_a_tasks_grant_on_a_site_without_memory_shows_its_can_see_ticks(): void {
+		$this->tasks_feature();
+		$this->memory_grant( $this->author ); // Its approvals are every listed tool: here, the tasks one only.
+		wp_set_current_user( $this->author );
+		$controls = Connections::row_controls( Connections::rows( $this->author )[0] );
+		$this->assertStringContainsString( 'class="aiwm-levels"', $controls );
+		$this->assertStringNotContainsString( "Can't use notes", $controls );
+	}
+
 	public function test_can_see_changes_only_its_own_client_in_either_order(): void {
 		$this->memory_feature();
 		$a_older = $this->memory_grant( $this->author );
@@ -1082,14 +1093,15 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertSame( array( false, true ), array_column( $row['grants'], 'gate' ), 'each its own gate' );
 		$this->assertSame( array( 2, 1 ), array_column( $row['grants'], 'count' ), 'what each Disconnect revokes: the client up to that grant' );
 		$page = $this->page_as( $this->admin );
-		$this->assertStringContainsString( '<summary>1 older connection</summary>', $page );
 		foreach ( array( $newer => 'drafts', $older => 'administrator' ) as $id => $role ) {
 			$this->assertMatchesRegularExpression( '#<select id="aiwm-role-' . $id . '" name="role">(?:(?!</select>).)*<option value="' . $role . '" selected#s', $page );
+			// Each its own item under Other; counted by its own grant, as the administrator's page lists every live grant.
+			$this->assertMatchesRegularExpression( '#<li><p><strong>Example App</strong></p>(?:(?!</li>).)*<select id="aiwm-role-' . $id . '"#s', $page );
 		}
-		$this->assertSame( 1, substr_count( $page, '<span class="aiwm-ask-text">This ends 2 Example App connections: this one shares its app registration with the others. Your notes stay. To connect again, use AI With Me in Example App, or Connect an AI app.</span>' ), 'the top row takes both' );
+		$this->assertSame( 1, substr_count( $page, '<span class="aiwm-ask-text">This ends 2 Example App connections: this one shares its app registration with the others. They stop at once. You can connect them again any time.</span>' ), 'the newer takes both' );
 		$this->assertMatchesRegularExpression( '#<span class="aiwm-ask-text">This ends 2 Example App connections:[^<]*</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $newer . '">#', $page );
-		$this->assertMatchesRegularExpression( '#<span class="aiwm-ask-text">This ends Example App&\#039;s connection\.[^<]*</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $older . '">#', $page, 'the folded row takes only itself, with no shared line' );
-		// What the folded row's confirm said is what its Disconnect does: the older grant goes, the newer stays live.
+		$this->assertMatchesRegularExpression( '#<span class="aiwm-ask-text">It stops at once\. You can connect it again any time\.</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $older . '">#', $page, 'the older takes only itself, with no count' );
+		// What the older one's confirm said is what its Disconnect does: the older grant goes, the newer stays live.
 		$this->assertStringContainsString( 'aiwm_done=disconnected', $this->post_as( $this->admin, 'handle_disconnect', array( 'grant_id' => $older ), 'aiwm_disconnect_' . $older ) );
 		global $wpdb;
 		$live = static fn( int $id ) => null === $wpdb->get_var( $wpdb->prepare( 'SELECT revoked_at FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -1098,9 +1110,8 @@ class PublishTest extends WP_UnitTestCase {
 		// The other direction: a client with one live grant asks plainly.
 		$this->memory_grant( $this->author );
 		$page = $this->page_as( $this->author );
-		$this->assertStringContainsString( '<span class="aiwm-ask-text">This ends Example App&#039;s connection. Your notes stay. To connect again, use AI With Me in Example App, or Connect an AI app.</span>', $page );
 		// #228: asked on the page, never in a browser dialog an AI browser dismisses; the real button is inside the question.
-		$this->assertMatchesRegularExpression( '#<details class="aiwm-ask"><summary class="aiwm-text-button aiwm-danger">Disconnect</summary><span class="aiwm-ask-text">This ends Example App&\\#039;s connection\\.[^<]*</span> <form [^>]*>.*?<button type="submit" class="aiwm-text-button aiwm-danger">Disconnect</button></form></details>#s', $page );
+		$this->assertMatchesRegularExpression( '#<details class="aiwm-confirm"><summary>Disconnect</summary><span class="aiwm-ask-text">It stops at once\. You can connect it again any time\.</span> <form [^>]*>.*?<button type="submit" class="aiwm-danger">Yes, disconnect</button></form> <a class="aiwm-cancel" href="[^"]+">Cancel</a></details>#s', $page );
 		$this->assertStringNotContainsString( 'confirm(', (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/admin.js' ) );
 	}
 
@@ -1112,7 +1123,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '#<summary class="aiwm-text-button">Reconnect</summary>.*?<input type="hidden" name="action" value="aiwm_reconnect"><input type="hidden" name="grant_id" value="' . $g . '">#s', $mine );
 		$this->assertStringNotContainsString( 'Reconnect to add', $mine, 'nothing is missing, so the plain one' );
 		$this->assertStringNotContainsString( '>Reconnect</summary>', $this->page_as( $this->admin ), 'never on someone else\'s row' );
-		$this->assertMatchesRegularExpression( '#<span class="aiwm-app-when">Connected [A-Z][a-z]+ \d+, \d{4} \d+:\d\d [ap]m UTC<br>Never used</span>#u', $mine, 'the current row says when it connected, zone named, with ordinary spaces so it wraps' );
+		$this->assertMatchesRegularExpression( '#<p class="aiwm-muted">Not used yet · connected [A-Z][a-z]+ \d+, \d{4}</p>#u', $mine, 'it says the day it connected' );
 	}
 
 	/** A client whose name changed between grants shows two rows; each Disconnect's count is what it then revokes. */
@@ -1120,7 +1131,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->memory_feature();
 		global $wpdb;
 		$revoked = static fn( int $user ) => (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE user_id = %d AND revoked_at IS NOT NULL', $wpdb->prefix . 'aiwm_grants', $user ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$confirm = static fn( string $page, int $id ) => preg_match( '#<span class="aiwm-ask-text">This ends (?:(\d+) [^<]*|[^<]*)</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $id . '">#', $page, $m ) ? (int) ( '' === ( $m[1] ?? '' ) ? 1 : $m[1] ) : 0;
+		$confirm = static fn( string $page, int $id ) => preg_match( '#<span class="aiwm-ask-text">(?:This ends (\d+) [^<]*|[^<]*)</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $id . '">#', $page, $m ) ? (int) ( '' === ( $m[1] ?? '' ) ? 1 : $m[1] ) : 0;
 		foreach ( array( 'the newer row' => true, 'the older row' => false ) as $which => $newer_row ) {
 			$user  = self::factory()->user->create( array( 'role' => 'author' ) );
 			$older = $this->memory_grant( $user );
@@ -1140,7 +1151,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->memory_feature();
 		global $wpdb;
 		$live    = static fn( int $id ) => null === $wpdb->get_var( $wpdb->prepare( 'SELECT revoked_at FROM %i WHERE id = %d', $wpdb->prefix . 'aiwm_grants', $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$confirm = static fn( string $page, int $id ) => preg_match( '#<span class="aiwm-ask-text">This ends (?:(\d+) [^<]*|[^<]*)</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $id . '">#', $page, $m ) ? (int) ( '' === ( $m[1] ?? '' ) ? 1 : $m[1] ) : 0;
+		$confirm = static fn( string $page, int $id ) => preg_match( '#<span class="aiwm-ask-text">(?:This ends (\d+) [^<]*|[^<]*)</span> <form [^>]*><input type="hidden" name="action" value="aiwm_disconnect"><input type="hidden" name="grant_id" value="' . $id . '">#', $page, $m ) ? (int) ( '' === ( $m[1] ?? '' ) ? 1 : $m[1] ) : 0;
 		$a_older = $this->memory_grant( $this->author );
 		$a_newer = $this->memory_grant( $this->author, 'Example App', self::client_of( $a_older ) );
 		$b       = $this->memory_grant( $this->other, 'Example App', self::client_of( $a_older ) );
@@ -1286,7 +1297,7 @@ class PublishTest extends WP_UnitTestCase {
 		$g = $this->memory_grant( $this->author );
 		$this->set_levels_as( $this->author, $g, array( 'private' ) );
 		$page = $this->page_as( $this->author );
-		$this->assertStringContainsString( '<input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="' . $g . '"><span>Uses notes. Can see</span>', $page );
+		$this->assertStringContainsString( '<input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="' . $g . '"><input type="hidden" name="app" value="other"><span>Uses notes. Can see</span>', $page );
 		$this->assertStringContainsString( '<input type="checkbox" name="levels[]" value="public"> Public', $page );
 		$this->assertStringContainsString( "<input type=\"checkbox\" name=\"levels[]\" value=\"private\" checked='checked'> Private", $page );
 		$this->assertStringNotContainsString( 'value="team"', $page );

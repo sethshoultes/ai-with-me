@@ -1,4 +1,4 @@
-/* AI With Me: app pills, Copy, the first-run poll, opening a More section from its link, and May do saving on change. */
+/* AI With Me: app pills, Copy, opening a More section from its link, and May do saving on change. */
 ( function () {
 	'use strict';
 
@@ -6,17 +6,15 @@
 		var root = button.closest( '[data-aiwm-picker]' );
 		var app = button.getAttribute( 'data-aiwm-pick' );
 		root.querySelectorAll( '[data-aiwm-pick]' ).forEach( function ( b ) {
-			if ( 'A' === b.tagName ) { // The steps page: pills are links, the chosen one is the current page.
-				if ( b === button ) {
-					b.setAttribute( 'aria-current', 'page' );
-				} else {
-					b.removeAttribute( 'aria-current' );
-				}
-			} else {
+			if ( 'tab' === b.getAttribute( 'role' ) ) { // Your AI apps: a tablist of links.
 				b.setAttribute( 'aria-selected', b === button ? 'true' : 'false' );
+			} else if ( b === button ) { // The steps page: the chosen link is the current page.
+				b.setAttribute( 'aria-current', 'page' );
+			} else {
+				b.removeAttribute( 'aria-current' );
 			}
 		} );
-		if ( 'A' === button.tagName && window.history.replaceState ) {
+		if ( button.href && window.history.replaceState ) { // The address names the picked pill, as its link does.
 			window.history.replaceState( null, '', button.href );
 		}
 		root.querySelectorAll( '[data-app]' ).forEach( function ( el ) {
@@ -57,7 +55,7 @@
 	}
 
 	document.addEventListener( 'click', function ( e ) {
-		var t = e.target.closest( '[data-aiwm-pick], [data-aiwm-copy], [data-aiwm-toggle], a[href^="#"]' );
+		var t = e.target.closest( '[data-aiwm-pick], [data-aiwm-copy], a[href^="#"]' );
 		if ( ! t ) {
 			return;
 		}
@@ -66,9 +64,6 @@
 			pick( t );
 		} else if ( t.hasAttribute( 'data-aiwm-copy' ) ) {
 			copy( t );
-		} else if ( t.hasAttribute( 'data-aiwm-toggle' ) ) {
-			var panel = document.getElementById( t.getAttribute( 'data-aiwm-toggle' ) );
-			panel.hidden = ! panel.hidden;
 		} else {
 			openTarget( t.getAttribute( 'href' ) );
 		}
@@ -77,12 +72,12 @@
 	// The app pills are a tablist: the arrow keys, Home and End move to a pill and pick it, as a tablist should, so a
 	// keyboard or an assistive tool that moves between tabs changes the steps too, not only a click.
 	document.addEventListener( 'keydown', function ( e ) {
-		var tab = e.target.closest( 'button[role="tab"][data-aiwm-pick]' );
+		var tab = e.target.closest( '[role="tab"][data-aiwm-pick]' );
 		var keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: 'first', End: 'last' };
 		if ( ! tab || ! ( e.key in keys ) ) {
 			return;
 		}
-		var tabs = Array.prototype.slice.call( tab.closest( '[role="tablist"]' ).querySelectorAll( 'button[role="tab"]' ) );
+		var tabs = Array.prototype.slice.call( tab.closest( '[role="tablist"]' ).querySelectorAll( '[role="tab"]' ) );
 		var i = tabs.indexOf( tab ), step = keys[ e.key ];
 		var next = 'first' === step ? tabs[ 0 ] : 'last' === step ? tabs[ tabs.length - 1 ] : tabs[ ( i + step + tabs.length ) % tabs.length ];
 		e.preventDefault();
@@ -96,13 +91,6 @@
 	var openTab = document.querySelector( '.aiwm-tab[aria-current="page"]' );
 	if ( openTab ) {
 		openTab.scrollIntoView( { block: 'nearest', inline: 'center' } );
-	}
-
-	// A Reconnect link opens the Connect tab with ?app=<slug>: pick that app's pill.
-	var asked = new URLSearchParams( window.location.search ).get( 'app' );
-	var askedPill = asked ? document.querySelector( '[data-aiwm-pick="' + CSS.escape( asked ) + '"]' ) : null;
-	if ( askedPill ) {
-		pick( askedPill );
 	}
 
 	// May do and Can see save when they change, with the same form and nonce a click on Save would send.
@@ -146,22 +134,4 @@
 				form.submit();
 			} );
 	} );
-
-	// The first run asks every 5 seconds whether an app has connected, and shows the page with it once one has.
-	var first = document.querySelector( '[data-aiwm-poll]' );
-	if ( first && window.fetch ) {
-		setInterval( function () {
-			var body = new URLSearchParams( { action: 'aiwm_connected', _ajax_nonce: first.getAttribute( 'data-aiwm-nonce' ) } );
-			fetch( first.getAttribute( 'data-aiwm-poll' ), { method: 'POST', credentials: 'same-origin', body: body } )
-				.then( function ( r ) {
-					return r.json();
-				} )
-				.then( function ( r ) {
-					if ( r && r.success && r.data.connected ) {
-						window.location.reload();
-					}
-				} )
-				.catch( function () {} );
-		}, 5000 );
-	}
 }() );
