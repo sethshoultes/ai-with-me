@@ -11,6 +11,7 @@ use AIWithMe\Admin\Menu;
 use AIWithMe\Features;
 use AIWithMe\Mcp\BearerAuth;
 use AIWithMe\OAuth\Clients;
+use AIWithMe\OAuth\Levels;
 use AIWithMe\OAuth\Tokens;
 use AIWithMe\Schema;
 
@@ -306,7 +307,7 @@ class PublishTest extends WP_UnitTestCase {
 		$more = $this->page_as( $this->author, 'more' );
 		$this->assertStringContainsString( 'id="aiwm-publishes"', $more );
 		$this->assertStringContainsString( 'Undoing an unpublish publishes the post again', $more );
-		$this->assertMatchesRegularExpression( '#<td>[^<]+ UTC</td>#', $more, 'its When names the zone, as every date on the page does' );
+		$this->assertMatchesRegularExpression( '#<td data-label="When"><span class="aiwm-muted">[^<]+ UTC</span></td>#', $more, 'its When names the zone, as every date on the page does' );
 	}
 
 	public function test_schema_4_adds_the_table_and_the_column(): void {
@@ -335,6 +336,27 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertSame( 'publishing_off', Publish::publish( array( 'post_id' => $id ) )->get_error_code(), 'a grant of another user' );
 		$this->assertSame( 'draft', get_post_status( $id ) );
 		$this->assertSame( array(), self::records( $id ) );
+	}
+
+	/** Stop publishing stops the same connection's very next publish, with no record; Let it publish opens it again (#343). */
+	public function test_stop_publishing_refuses_the_same_connections_very_next_publish(): void {
+		$g      = $this->switched_on( $this->author );
+		$first  = $this->draft( $this->author );
+		$second = $this->draft( $this->author );
+		$this->as_connection( $this->author, $g );
+		$this->assertNotWPError( Publish::publish( array( 'post_id' => $first ) ) );
+		$this->assertSame( 'publish', get_post_status( $first ) );
+		self::sign_in( null );
+		$this->assertStringContainsString( 'aiwm_done=publishing_closed', $this->post_as( $this->author, 'handle_close_publishing', array( 'grant_id' => $g ), 'aiwm_close_publishing_' . $g ) );
+		$this->as_connection( $this->author, $g );
+		$this->assertSame( 'publishing_off', Publish::publish( array( 'post_id' => $second ) )->get_error_code(), 'the very next publish, same connection' );
+		$this->assertSame( 'draft', get_post_status( $second ) );
+		$this->assertSame( array(), self::records( $second ), 'a refused publish writes no record' );
+		self::sign_in( null );
+		$this->let_it_publish_as( $this->author, $g );
+		$this->as_connection( $this->author, $g );
+		$this->assertNotWPError( Publish::publish( array( 'post_id' => $second ) ), 'opened again, it publishes' );
+		$this->assertSame( 'publish', get_post_status( $second ) );
 	}
 
 	public function test_an_authors_ai_publishes_the_authors_own_draft_and_it_is_recorded(): void {
@@ -527,6 +549,8 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Published by AI apps', $page );
 		$this->assertStringContainsString( '&lt;b&gt;Evil&lt;/b&gt; App', $page );
 		$this->assertStringNotContainsString( '<b>Evil</b>', $page );
+		// #325, the designer's read: the post leads its row, with the app and the person it acts as in a muted line under it.
+		$this->assertStringContainsString( '<td data-label="Post">' . esc_html( get_the_title( $p1 ) ) . '<span class="aiwm-muted">&lt;b&gt;Evil&lt;/b&gt; App, as ' . esc_html( get_userdata( $this->author )->display_name ) . '</span></td>', $page );
 		$this->assertStringContainsString( 'cannot recall what publishing already sent out', $page );
 	}
 
@@ -573,6 +597,11 @@ class PublishTest extends WP_UnitTestCase {
 		);
 		$this->assertSame( 'aiwm_changed', Publish::undo( $row, $this->author )->get_error_code() );
 		$this->assertSame( 'private', get_post_status( $id ) );
+		// #335: its row says so, as the settings list does, and offers no Undo that can only fail.
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertStringContainsString( '<td data-label="">Changed since</td>', $more );
+		$this->assertStringNotContainsString( 'value="aiwm_publish_undo"', $more, 'the earlier row is Undone, this one changed since' );
+		$this->assertStringContainsString( '<td data-label="">Undone</td>', $more );
 	}
 
 	public function test_undo_needs_its_nonce_edit_post_and_visibility(): void {
@@ -651,8 +680,54 @@ class PublishTest extends WP_UnitTestCase {
 		$old = gmdate( 'Y-m-d H:i:s', time() - 40 * DAY_IN_SECONDS );
 		$wpdb->update( $wpdb->prefix . 'aiwm_publishes', array( 'created_at' => $old ), array( 'id' => $row ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$this->assertCount( 1, Publish::rows( $this->author ), 'still listed: its time is ahead' );
+		$this->assertStringContainsString( 'name="grant_id" value="' . $row . '"', $this->page_as( $this->author, 'more' ), 'went live at its time: unchanged, so its row still offers Undo (#335)' );
 		$this->assertTrue( Publish::undo( $row, $this->author ) );
 		$this->assertSame( 'draft', get_post_status( $id ) );
+	}
+
+	/** A schedule that went live at another time than the one the app set has changed since: no Undo. (#338) */
+	public function test_a_schedule_that_went_live_at_another_time_has_changed_since(): void {
+		global $wpdb;
+		$g  = $this->switched_on( $this->author );
+		$id = $this->draft( $this->author );
+		$this->as_connection( $this->author, $g );
+		$at = gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS );
+		Publish::publish(
+			array(
+				'post_id' => $id,
+				'at'      => $at,
+			)
+		);
+		self::sign_in( null );
+		wp_publish_post( $id );
+		$now = gmdate( 'Y-m-d H:i:s', time() - HOUR_IN_SECONDS );
+		$wpdb->update( $wpdb->posts, array( 'post_date_gmt' => $now ), array( 'ID' => $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- live, but not at the app's time.
+		clean_post_cache( $id );
+		$this->assertSame( 'publish', get_post_status( $id ) );
+		$this->assertNotSame( $at, get_post( $id )->post_date_gmt );
+		$row  = (int) self::records( $id )[0]->id;
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertStringContainsString( '<td data-label="">Changed since</td>', $more );
+		$this->assertStringNotContainsString( 'name="grant_id" value="' . $row . '"', $more, 'no Undo that can only fail' );
+		$this->assertSame( 'aiwm_changed', Publish::undo( $row, $this->author )->get_error_code() );
+		$this->assertSame( 'publish', get_post_status( $id ), 'left as it is' );
+	}
+
+	/** The post title leads its row, escaped: a title can carry markup. (#338) */
+	public function test_a_rows_post_title_is_escaped(): void {
+		global $wpdb;
+		$g  = $this->switched_on( $this->author );
+		$id = $this->draft( $this->author );
+		$this->as_connection( $this->author, $g );
+		Publish::publish( array( 'post_id' => $id ) );
+		self::sign_in( null );
+		$wpdb->update( $wpdb->posts, array( 'post_title' => 'A <b>bold</b> <script>x()</script> title' ), array( 'ID' => $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- past kses, as a title from anywhere could be.
+		clean_post_cache( $id );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertStringContainsString( '<td data-label="Post">' . esc_html( get_the_title( $id ) ) . '<span class="aiwm-muted">', $more );
+		$this->assertStringContainsString( 'A &lt;b&gt;bold&lt;/b&gt; &lt;script&gt;x()&lt;/script&gt; title', $more );
+		$this->assertStringNotContainsString( '<b>bold</b>', $more );
+		$this->assertStringNotContainsString( '<script>x()</script>', $more );
 	}
 
 	public function test_a_disconnected_apps_records_still_show_its_name(): void {
@@ -1051,7 +1126,44 @@ class PublishTest extends WP_UnitTestCase {
 		wp_set_current_user( $this->author );
 		$controls = Connections::row_controls( Connections::rows( $this->author )[0] );
 		$this->assertStringContainsString( 'class="aiwm-levels"', $controls );
-		$this->assertStringNotContainsString( "Can't use notes", $controls );
+		$this->assertStringContainsString( 'Uses tasks. Can see', $controls );
+		$this->assertStringNotContainsString( 'notes', $controls );
+	}
+
+	public function test_on_a_site_without_memory_a_row_never_says_connect_again_for_notes(): void {
+		$this->tasks_feature();
+		$client = Clients::register(
+			array(
+				'client_name'   => 'Read App',
+				'redirect_uris' => array( 'https://claude.ai/api/mcp/auth_callback' ),
+			)
+		)['client_id'];
+		$read   = array(
+			array(
+				'provider'    => 'ai-with-me/ai-with-me.php',
+				'feature'     => 'read',
+				'name'        => 'ai-with-me/get-post',
+				'destructive' => false,
+			),
+		);
+		Tokens::create_grant( $client, $this->author, $read, \AIWithMe\OAuth\Ceiling::highest( $this->author ), array( 'public' ) ); // No Levels::FEATURES tool.
+		wp_set_current_user( $this->author );
+		$row = Connections::rows( $this->author )[0];
+		$this->assertFalse( $row['leveled'] );
+		$this->assertStringNotContainsString( esc_html( "Can't use notes" ), Connections::row_controls( $row ), 'reconnecting cannot add Memory here' );
+		$this->memory_feature();
+		$this->assertStringContainsString( esc_html( "Can't use notes" ), Connections::row_controls( $row ), 'with Memory on, reconnecting can add it' );
+	}
+
+	public function test_a_tasks_only_row_offers_no_team_tick(): void {
+		$this->tasks_feature();
+		add_filter( Levels::KNOWN_FILTER, static fn( $levels ) => array_merge( (array) $levels, array( 'team' ) ) );
+		$g = $this->memory_grant( $this->author );
+		wp_set_current_user( $this->author );
+		$this->assertStringNotContainsString( 'value="team"', Connections::row_controls( Connections::rows( $this->author )[0] ) );
+		$this->assertWPError( Connections::set_levels( $g, $this->author, array( 'public', 'team' ) ), 'Team is refused for a grant without Memory' );
+		$this->assertTrue( Connections::set_levels( $g, $this->author, array( 'public', 'private' ) ) );
+		remove_all_filters( Levels::KNOWN_FILTER );
 	}
 
 	public function test_can_see_changes_only_its_own_client_in_either_order(): void {
@@ -1272,7 +1384,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->memory_feature();
 		$editor = self::factory()->user->create( array( 'role' => 'editor' ) );
 		$g      = $this->memory_grant( $editor );
-		$why    = '<span class="aiwm-levels-why">Only ' . esc_html( get_userdata( $editor )->display_name ) . ' can tick a greyed box.</span>';
+		$why    = '<span class="aiwm-levels-why">Only ' . esc_html( get_userdata( $editor )->display_name ) . ' can turn Private back on.</span>';
 		$none   = 'data-aiwm-none="Pick at least one, or leave this app without memory by disconnecting it."';
 
 		$admin = $this->page_as( $this->admin );
@@ -1290,6 +1402,59 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'aiwm-levels-why', $this->page_as( $this->admin ), 'nothing is off once both are held' );
 		$this->assertStringStartsWith( 'died: Pick at least one', $this->set_levels_as( $editor, $g, array() ), 'no box ticked is still refused on the server' );
 		$this->assertSame( '["public","private"]', self::levels_of( $g ) );
+	}
+
+	/**
+	 * #342: May do and Can see save only on a visible Save, never on a pick or a tick, and on someone else's connection the
+	 * row says before the save that only its own person can give a level back.
+	 */
+	public function test_may_do_and_can_see_save_on_a_visible_save_and_say_who_can_give_a_level_back(): void {
+		$this->memory_feature();
+		$editor = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$g      = $this->memory_grant( $editor );
+		$this->set_levels_as( $editor, $g, array( 'public', 'private' ) );
+		$save  = '<button type="submit" class="aiwm-save">Save</button>';
+		$only  = 'data-aiwm-only="Once you save, only ' . esc_attr( get_userdata( $editor )->display_name ) . ' can turn {levels} back on."';
+		$admin = $this->page_as( $this->admin );
+		$this->assertGreaterThan( 0, substr_count( $admin, 'data-aiwm-role' ) );
+		$this->assertSame( substr_count( $admin, 'data-aiwm-role' ), substr_count( $admin, $save ), 'one visible Save in every May do and Can see form' );
+		$this->assertStringNotContainsString( '<noscript><button', $admin, 'Save is not script-less only' );
+		$this->assertStringContainsString( $only, $admin, 'someone else\'s connection: the warning before a level goes' );
+		$this->assertStringContainsString( '<span class="aiwm-pending" role="status" hidden></span><button type="submit" class="aiwm-save">Save</button>', $admin, 'the warning comes before Save' );
+		$this->assertStringContainsString( '<noscript><span class="aiwm-pending">Once you save, only ' . esc_html( get_userdata( $editor )->display_name ) . ' can turn a level you untick back on.</span></noscript>', $admin, 'with no script the warning is still there' );
+		$this->assertStringNotContainsString( 'data-aiwm-only', $this->page_as( $editor ), 'its own person can tick a level back, so no warning' );
+		$this->assertStringNotContainsString( '<noscript>', $this->page_as( $editor ) );
+
+		// What admin.js does with the form (no save on a tick, the warning, a saved untick greyed) is tests/js/admin.test.mjs.
+	}
+
+	/**
+	 * tests/js/admin.test.mjs drives admin.js against tests/js/fixtures/apps-row.html. That file is this row's own markup
+	 * (an administrator viewing an editor's connection with Public and Private), so the JS tests can't drift from the PHP:
+	 * any change to the row fails here until the fixture is written again with AIWM_WRITE_JS_FIXTURE=1.
+	 */
+	public function test_the_admin_js_fixture_is_this_rows_own_markup(): void {
+		$this->memory_feature();
+		$editor = self::factory()->user->create(
+			array(
+				'role'         => 'editor',
+				'display_name' => 'Edi Tor',
+			)
+		);
+		$g      = $this->memory_grant( $editor );
+		$this->set_levels_as( $editor, $g, array( 'public', 'private' ) );
+		wp_set_current_user( $this->admin );
+		$row  = current( array_filter( Connections::rows( $this->admin ), static fn( $r ) => $g === $r['grant_id'] ) );
+		$html = preg_replace(
+			array( '~action="[^"]*admin-post\.php"~', '~name="grant_id" value="\d+"~', '~aiwm-role-\d+~', '~name="_wpnonce" value="[^"]*"~', '~name="_wp_http_referer" value="[^"]*"~' ),
+			array( 'action="/wp-admin/admin-post.php"', 'name="grant_id" value="7"', 'aiwm-role-7', 'name="_wpnonce" value="nonce"', 'name="_wp_http_referer" value=""' ),
+			Connections::row_controls( $row )
+		) . "\n";
+		$file = dirname( __DIR__ ) . '/js/fixtures/apps-row.html';
+		if ( getenv( 'AIWM_WRITE_JS_FIXTURE' ) ) {
+			file_put_contents( $file, $html ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		}
+		$this->assertSame( (string) file_get_contents( $file ), $html ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 	}
 
 	public function test_the_can_see_ticks_show_the_stored_levels_only_with_the_memory_feature(): void {
@@ -1315,7 +1480,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'aiwm_done=levels', $this->set_levels_as( $this->author, $g, array( 'public', 'team' ) ) );
 		$this->assertSame( '["public","team"]', self::levels_of( $g ) );
 		$this->assertStringContainsString( "value=\"team\" checked='checked'> Team", $this->page_as( $this->author ) );
-		$this->assertStringContainsString( esc_html( get_userdata( $this->author )->display_name ) . ' can tick a greyed box. You can untick a ticked one.</span>', $this->page_as( $this->admin ), 'two ticked, one greyed: the admin may untick one (#175)' );
+		$this->assertStringContainsString( esc_html( get_userdata( $this->author )->display_name ) . ' can turn Private back on.</span>', $this->page_as( $this->admin ), 'two ticked, one greyed: the admin may untick one (#175)' );
 		remove_all_filters( \AIWithMe\OAuth\Levels::KNOWN_FILTER );
 		$this->assertStringNotContainsString( 'value="team"', $this->page_as( $this->author ), 'off: no Team on the row' );
 		$this->assertStringStartsWith( 'died: ', $this->set_levels_as( $this->author, $g, array( 'team' ) ), 'off: Team is refused' );

@@ -10,6 +10,7 @@ namespace AIWithMe\Abilities;
 
 use AIWithMe\Admin\Connections;
 use AIWithMe\Admin\Menu;
+use AIWithMe\Admin\Table;
 use AIWithMe\Connection;
 use AIWithMe\Features;
 use AIWithMe\Plugin;
@@ -208,41 +209,35 @@ final class Publish {
 		if ( array() === $rows ) {
 			return;
 		}
-		printf(
-			'<h2 id="aiwm-publishes">%s</h2><p>%s</p><table class="widefat striped"><thead><tr><th>%s</th><th>%s</th><th>%s</th><th>%s</th><th></th></tr></thead><tbody>',
-			esc_html__( 'Published by AI apps', 'ai-with-me' ),
-			esc_html__( 'Undo puts a post back as it was. It cannot recall what publishing already sent out, such as feeds, pingbacks and emails. Undoing an unpublish publishes the post again, so those go out again.', 'ai-with-me' ),
-			esc_html__( 'App', 'ai-with-me' ),
-			esc_html__( 'Post', 'ai-with-me' ),
-			esc_html__( 'What', 'ai-with-me' ),
-			esc_html__( 'When', 'ai-with-me' )
-		);
+		$cells = array();
 		foreach ( $rows as $r ) {
 			$what = array(
 				'publish' => __( 'Published', 'ai-with-me' ),
 				'future'  => __( 'Scheduled', 'ai-with-me' ),
 				'draft'   => __( 'Unpublished', 'ai-with-me' ),
 			)[ $r->to_status ] ?? $r->to_status;
-			if ( null === $r->done_at ) {
-				$what .= ' ' . __( '(not confirmed)', 'ai-with-me' );
-			}
 			$user = get_userdata( (int) $r->user_id );
-			printf(
-				'<tr><td>%s<br>%s</td><td>%s</td><td>%s</td><td>%s</td><td>',
-				esc_html( $r->client_name ),
-				esc_html( $user ? $user->display_name : '' ),
-				esc_html( get_the_title( (int) $r->post_id ) ),
-				esc_html( $what ),
-				esc_html( Menu::when( null !== $r->at ? $r->at : $r->created_at ) )
-			);
-			if ( null === $r->undone_at ) {
+			ob_start();
+			if ( null !== $r->undone_at ) {
+				esc_html_e( 'Undone', 'ai-with-me' );
+			} elseif ( self::unchanged( $r ) ) {
 				Connections::button( 'aiwm_publish_undo', (int) $r->id, __( 'Undo', 'ai-with-me' ) );
 			} else {
-				esc_html_e( 'Undone', 'ai-with-me' );
+				esc_html_e( 'Changed since', 'ai-with-me' ); // As the settings list says it (#335): no Undo that can only fail.
 			}
-			echo '</td></tr>';
+			/* translators: 1: the app's own name for itself, 2: the person it acts as. */
+			$by      = $user ? sprintf( __( '%1$s, as %2$s', 'ai-with-me' ), $r->client_name, $user->display_name ) : $r->client_name;
+			$cells[] = array( esc_html( get_the_title( (int) $r->post_id ) ) . '<span class="aiwm-muted">' . esc_html( $by ) . '</span>', esc_html( $what . ( null === $r->done_at ? ' ' . __( '(not confirmed)', 'ai-with-me' ) : '' ) ), '<span class="aiwm-muted">' . esc_html( Menu::when( null !== $r->at ? $r->at : $r->created_at ) ) . '</span>', (string) ob_get_clean() );
 		}
-		echo '</tbody></table>';
+		/* translators: %s: how many posts AI apps published, scheduled or unpublished. */
+		printf( '<h2 id="aiwm-publishes">%s</h2><p>%s</p>', esc_html( sprintf( __( 'Published by AI apps (%s)', 'ai-with-me' ), number_format_i18n( count( $rows ) ) ) ), esc_html__( 'Undo puts a post back as it was. It cannot recall what publishing already sent out, such as feeds, pingbacks and emails. Undoing an unpublish publishes the post again, so those go out again.', 'ai-with-me' ) );
+		echo Table::render( 'publishes', array( __( 'Post', 'ai-with-me' ), __( 'What', 'ai-with-me' ), __( 'When', 'ai-with-me' ), '' ), $cells, Menu::url( 'more' ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+	}
+
+	/** Whether a recorded post is as the app left it: there, in the status it set (a schedule that went live at its time counts). */
+	private static function unchanged( object $r ): bool {
+		$p = get_post( (int) $r->post_id );
+		return null !== $p && ( $p->post_status === $r->to_status || ( 'future' === $r->to_status && 'publish' === $p->post_status && $p->post_date_gmt === $r->at ) );
 	}
 
 	/**
@@ -260,7 +255,7 @@ final class Publish {
 		if ( null === $p ) {
 			return null === $r ? new WP_Error( 'aiwm_no_record', __( 'That record does not exist or is already undone.', 'ai-with-me' ) ) : $changed;
 		}
-		$same = $p->post_status === $r->to_status || ( 'future' === $r->to_status && 'publish' === $p->post_status && $p->post_date_gmt === $r->at );
+		$same = self::unchanged( $r );
 		$live = in_array( $r->from_status, array( 'publish', 'future' ), true );
 		if ( ! $same || ! user_can( $viewer, 'edit_post', $p->ID ) || ( $live && ! user_can( $viewer, 'publish_posts' ) )
 			|| ( 'future' === $r->from_status && strtotime( $p->post_date_gmt . ' UTC' ) < time() + self::LEAD ) ) {

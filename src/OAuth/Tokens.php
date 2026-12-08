@@ -156,7 +156,7 @@ final class Tokens {
 			// Publishing needs the switch AND a ceiling that may publish: under drafts the publish tools are not served.
 			// The settings tools need their own gate, an administrator role and a person who still manages the site (#177).
 			'abilities'     => Features::for_grant( is_array( $abilities ) ? Features::served_names( $abilities ) : array(), Ceiling::can_publish( $row->role ) ? $row->publish_on : null, Settings::served( $row->settings_on, (string) $row->role, (int) $row->user_id, (bool) $row->outside ) ),
-			'memory_levels' => Levels::holds_levels( $abilities ) ? Levels::decode( $row->memory_levels ) : array(),
+			'memory_levels' => Levels::holds_levels( $abilities ) ? array_values( array_intersect( Levels::decode( $row->memory_levels ), Levels::offered( $abilities ) ) ) : array(),
 		);
 	}
 

@@ -134,6 +134,21 @@ class LevelsTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'public' ), self::access( $this->grant( array( 'public' ), $tasks ) )->memory_levels, 'only what was picked' );
 	}
 
+	public function test_a_tasks_only_grant_never_holds_team_even_when_it_is_stored(): void {
+		add_filter( Levels::KNOWN_FILTER, static fn( $levels ) => array_merge( (array) $levels, array( 'team' ) ) );
+		$tasks = array(
+			array(
+				'provider'    => 'ai-with-me-tasks/ai-with-me-tasks.php',
+				'feature'     => 'tasks',
+				'name'        => 'ai-with-me-tasks/task-add',
+				'destructive' => false,
+			),
+		);
+		$this->assertSame( array( 'private' ), self::access( $this->grant( array( 'private', 'team' ), $tasks ) )->memory_levels );
+		$this->assertSame( array( 'private', 'team' ), self::access( $this->grant( array( 'private', 'team' ) ) )->memory_levels, 'a Memory grant keeps Team' );
+		remove_all_filters( Levels::KNOWN_FILTER );
+	}
+
 	public function test_a_garbled_stored_list_reads_as_public_only(): void {
 		global $wpdb;
 		$g = $this->grant( array( 'public', 'private' ) );

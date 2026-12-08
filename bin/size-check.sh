@@ -21,7 +21,9 @@ set -euo pipefail
 # connection has ended, so a note's words and Your AI apps can't contradict each other.
 # 7934 (+60), the lead's ruling: feature contract 4's 16-field stores, the per-scope Stores::locked and client_id on the
 # connection, for the Tasks add-on; reviewed by Fable at 3d5b25cd, so not trimmed.
-CORE_MAX=7934
+# 7950 (+16), the lead's ruling: Budget raised 7934 to 7950 for #331 (Team only for a Memory grant, tasks words for a
+# Tasks-only grant).
+CORE_MAX=7950
 DEFAULTS_MAX=2434
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 while [ "$#" -gt 0 ]; do

@@ -93,25 +93,55 @@
 		openTab.scrollIntoView( { block: 'nearest', inline: 'center' } );
 	}
 
-	// May do and Can see save when they change, with the same form and nonce a click on Save would send.
+	// May do and Can see change nothing until Save (#342). Save stays off until the form differs from what is saved, and on
+	// someone else's connection a level unticked first says which levels only its own person can turn back on.
+	var changed = function ( form ) {
+		var boxes = Array.prototype.slice.call( form.querySelectorAll( 'input[type=checkbox]' ) );
+		var select = form.querySelector( 'select' ), dropped = boxes.filter( function ( box ) {
+			return box.defaultChecked && ! box.checked;
+		} );
+		var picked = select && Array.prototype.some.call( select.options, function ( o ) {
+			return o.selected !== o.defaultSelected;
+		} );
+		return { dirty: picked || boxes.some( function ( box ) {
+			return box.checked !== box.defaultChecked;
+		} ), dropped: dropped };
+	};
+	var settle = function ( form ) {
+		var now = changed( form ), pending = form.querySelector( '.aiwm-pending' ), only = form.getAttribute( 'data-aiwm-only' );
+		form.querySelector( 'button[type=submit]' ).disabled = ! now.dirty;
+		if ( pending && only ) {
+			var names = now.dropped.map( function ( box ) {
+				return box.parentElement.textContent.trim();
+			} );
+			pending.textContent = names.length ? only.replace( '{levels}', new Intl.ListFormat( document.documentElement.lang || 'en', { type: 'conjunction' } ).format( names ) ) : '';
+			pending.hidden = ! names.length;
+		}
+	};
+	document.querySelectorAll( 'form[data-aiwm-role]' ).forEach( settle );
 	document.addEventListener( 'change', function ( e ) {
 		var form = e.target.closest( 'form[data-aiwm-role]' );
 		if ( ! form ) {
 			return;
 		}
-		if ( ! window.fetch ) {
-			form.submit();
+		form.querySelector( '.aiwm-saved' ).hidden = true;
+		settle( form );
+	} );
+
+	// Save sends the form in place, with its own nonce, as a submit without this script would.
+	document.addEventListener( 'submit', function ( e ) {
+		var form = e.target.closest( 'form[data-aiwm-role]' );
+		if ( ! form || ! window.fetch ) {
 			return;
 		}
+		e.preventDefault();
 		var tick = form.querySelector( '.aiwm-saved' );
-		tick.hidden = true;
-		// Can see keeps at least one box: the last one unticked is put back and the reason shown here, not on a refusal page.
+		// Can see keeps at least one box: the reason shows here, not on a refusal page.
 		var none = form.getAttribute( 'data-aiwm-none' ), refused = form.querySelector( '.aiwm-refused' );
 		if ( refused ) {
 			refused.hidden = true;
 		}
 		if ( none && ! form.querySelector( 'input[type=checkbox]:checked' ) ) {
-			e.target.checked = true;
 			refused.textContent = none;
 			refused.hidden = false;
 			return;
@@ -127,11 +157,34 @@
 					window.location.assign( r.url );
 					return;
 				}
+				// What is saved is now the starting point: Save goes off again, and a later untick warns against this.
+				form.querySelectorAll( 'input[type=checkbox]' ).forEach( function ( box ) {
+					box.defaultChecked = box.checked;
+				} );
+				form.querySelectorAll( 'option' ).forEach( function ( o ) {
+					o.defaultSelected = o.selected;
+				} );
+				// On someone else's connection a level saved off is theirs to give back: its box goes grey, as on a reload.
+				if ( form.getAttribute( 'data-aiwm-only' ) ) {
+					form.querySelectorAll( 'input[type=checkbox]' ).forEach( function ( box ) {
+						box.disabled = ! box.checked;
+					} );
+				}
+				settle( form );
 				tick.hidden = false;
 			} )
 			.catch( function () {
 				// Refused or failed: submit it normally, so the page says why and shows what is stored.
 				form.submit();
 			} );
+	} );
+
+	// A Memory notes row opens its note wherever it is clicked, not only on Read it all (#342).
+	document.addEventListener( 'click', function ( e ) {
+		var row = e.target.closest( '.aiwm-table tr' ), open = row && row.querySelector( 'details.aiwm-open' );
+		if ( ! open || e.target.closest( 'a, button, summary, input, select, label, details' ) ) {
+			return;
+		}
+		open.open = ! open.open;
 	} );
 }() );

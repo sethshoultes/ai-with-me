@@ -236,7 +236,7 @@ final class Consent {
 		$role_ok   = $cancel || Ceiling::allows( $user_id, $role );
 		// The levels apply only to a Levels::FEATURES tool; without one the grant holds Public, the default for a missing list.
 		$posted = $post['levels'] ?? array();
-		$levels = Levels::holds_levels( $abilities ) ? self::posted_levels( $posted ) : Levels::DEFAULT;
+		$levels = Levels::holds_levels( $abilities ) ? self::posted_levels( $posted, Levels::offered( $abilities ) ) : Levels::DEFAULT;
 		if ( $cancel || ( $role_ok && null !== $levels ) ) {
 			// The answer uses the request up; a second answer racing this one finds nothing.
 			$taken = OneTime::take( self::KIND, self::key( $request_id, $user_id ) );
@@ -277,17 +277,19 @@ final class Consent {
 	}
 
 	/**
-	 * Posted memory levels (levels[]) as a known list, de-duplicated, or null to refuse: anything that is not a list of
-	 * strings drawn from Levels::known() (Team while team memory is off, shared, a nested array), and an empty one.
+	 * Posted levels (levels[]) as a known list, de-duplicated, or null to refuse: anything that is not a list of
+	 * strings drawn from $offered (Levels::offered(): Team only for a Memory grant while team memory is on), and an
+	 * empty one.
 	 *
-	 * @param mixed $posted The posted value.
+	 * @param mixed    $posted  The posted value.
+	 * @param string[] $offered The levels this grant may hold.
 	 * @return string[]|null
 	 */
-	public static function posted_levels( mixed $posted ): ?array {
+	public static function posted_levels( mixed $posted, array $offered ): ?array {
 		if ( ! is_array( $posted ) || array() !== array_filter( $posted, static fn( $v ) => ! is_string( $v ) ) ) {
 			return null;
 		}
-		return Levels::clean( array_values( array_unique( $posted ) ) );
+		return Levels::clean( array_values( array_unique( $posted ) ), $offered );
 	}
 
 	/** Each request has its own cookie, so a second consent page in the same browser leaves the first one working. */
@@ -444,15 +446,17 @@ final class Consent {
 		);
 
 		// With the memory feature on, which notes it can see (#113); Team only while team memory is on, and unticked.
-		$levels = '';
-		if ( Levels::holds_levels( Features::approvals( $features ) ) ) {
-			$cards = array_intersect_key(
+		$levels    = '';
+		$approvals = Features::approvals( $features );
+		if ( Levels::holds_levels( $approvals ) ) {
+			$notes_on = Levels::holds_memory( $approvals ); // Without Memory the levels are the tasks', and there is no Team.
+			$cards    = array_intersect_key(
 				array(
-					'public'  => array( __( 'Public', 'ai-with-me' ), __( 'Things any of your AIs may know', 'ai-with-me' ) ),
-					'private' => array( __( 'Private', 'ai-with-me' ), __( 'Personal notes. Off unless you trust this app.', 'ai-with-me' ) ),
+					'public'  => array( __( 'Public', 'ai-with-me' ), $notes_on ? __( 'Things any of your AIs may know', 'ai-with-me' ) : __( 'Tasks any of your AIs may see.', 'ai-with-me' ) ),
+					'private' => array( __( 'Private', 'ai-with-me' ), $notes_on ? __( 'Personal notes. Off unless you trust this app.', 'ai-with-me' ) : __( 'Personal tasks. Off unless you trust this app.', 'ai-with-me' ) ),
 					'team'    => array( __( 'Team', 'ai-with-me' ), __( 'Notes and skills your whole team shares on this site.', 'ai-with-me' ) ),
 				),
-				array_flip( Levels::known() )
+				array_flip( Levels::offered( $approvals ) )
 			);
 			foreach ( $cards as $level => $text ) {
 				$levels .= sprintf(
@@ -467,7 +471,7 @@ final class Consent {
 				'<fieldset class="levels"><legend>%s</legend><p class="help">%s</p>%s</fieldset>',
 				/* translators: %s: app name. */
 				esc_html( sprintf( __( '%s can see', 'ai-with-me' ), $app ) ),
-				esc_html__( 'Your notes have levels. Pick which ones this app reads and writes.', 'ai-with-me' ),
+				$notes_on ? esc_html__( 'Your notes have levels. Pick which ones this app reads and writes.', 'ai-with-me' ) : esc_html__( 'Your tasks have levels. Pick which ones this app reads and writes.', 'ai-with-me' ),
 				$levels
 			);
 		}

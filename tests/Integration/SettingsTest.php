@@ -639,6 +639,10 @@ class SettingsTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '“Tom &amp; Jerry” (the name the app gave itself), as Ada Admin, switched Images off.', $html );
 		$this->assertStringNotContainsString( 'Tom & Jerry', $html );
 		$this->assertStringContainsString( '<span class="aiwm-ask-text">This switches Images back on for every app that approved it.</span>', $html );
+		// #325, the designer's read: the list says its count, and Undo looks as the publish list's does, its confirm kept.
+		$this->assertStringContainsString( '<h2 id="aiwm-setting-changes-h">Settings changed by AI apps (1)</h2>', $html );
+		$this->assertStringContainsString( '<details class="aiwm-ask"><summary class="button">Undo</summary>', $html );
+		$this->assertStringContainsString( '<button type="submit" class="button">Undo</button>', $html );
 	}
 
 	public function test_the_row_says_who_can_let_it_change_settings(): void {

@@ -36,6 +36,7 @@
 .aiwm a.aiwm-pill { display: inline-flex; align-items: center; box-sizing: border-box; min-height: 44px; padding: 0 20px; border-radius: 999px; font-size: 15px; font-weight: 500; border: 1px solid #D2D2D7; background: #FFFFFF; color: #1D1D1F; text-decoration: none; }
 .aiwm a.aiwm-pill[aria-selected="true"], .aiwm a.aiwm-pill[aria-current="page"] { border-color: #1D1D1F; background: #1D1D1F; color: #FFFFFF; }
 .aiwm-pill[aria-selected="true"] .aiwm-muted { color: rgba(255, 255, 255, .9); } /* "(connected)" stays readable on the dark pill */
+.aiwm-pill .aiwm-muted { margin-left: .3em; } /* a flex item drops its leading space, so "(connected)" keeps its gap (#342) */
 .aiwm-pill:focus-visible, .aiwm button:focus-visible, .aiwm a:focus-visible { outline: 2px solid #0071E3; outline-offset: 2px; }
 .aiwm-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; font-size: 16px; line-height: 1.5; }
 .aiwm-steps li { margin: 0; overflow-wrap: anywhere; }
@@ -123,13 +124,18 @@
 .aiwm .aiwm-table { border: 1px solid #E8E8ED; border-radius: 12px; border-spacing: 0; overflow: hidden; box-shadow: none; }
 .aiwm .aiwm-table th { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #515154; padding: 10px 14px; }
 .aiwm .aiwm-table td { padding: 12px 14px; vertical-align: top; font-size: 14px; color: #1D1D1F; }
-.aiwm .aiwm-table td.aiwm-muted { color: #515154; font-size: 13px; }
+.aiwm .aiwm-table td.aiwm-muted, .aiwm .aiwm-table td .aiwm-muted { color: #515154; font-size: 13px; }
+.aiwm .aiwm-table td .aiwm-muted { display: block; line-height: 1.5; } /* its own 13px line, not the cell's 14px one (#335) */
+.aiwm .aiwm-table details.aiwm-ask[open] { max-width: 15rem; box-sizing: border-box; }
+@media (min-width: 601px) { .aiwm .aiwm-table td:has(> details.aiwm-ask) { width: 15rem; } } /* a confirm opens within its cell's width (#335) */
 .aiwm .aiwm-note-line { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.aiwm .aiwm-table tr:has(details.aiwm-open) { cursor: pointer; }
+.aiwm button.aiwm-save { min-height: 36px; padding: 0 16px; border: 1px solid #0071E3; border-radius: 8px; background: #FFFFFF; color: #0071E3; font-size: 14px; font-weight: 500; cursor: pointer; }
+.aiwm button.aiwm-save:disabled { border-color: #D2D2D7; color: #86868B; cursor: default; } /* nothing to save yet (#342) */
+.aiwm .aiwm-pending { display: block; margin: 6px 0; padding-left: 10px; border-left: 3px solid #DBA617; color: #6E4E00; } /* a level only its person can give back */
 .aiwm-open > summary { cursor: pointer; color: #0066CC; min-height: 32px; line-height: 32px; }
 .aiwm .aiwm-note-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; background: #F5F5F7; border-radius: 12px; padding: 12px 16px; }
 .aiwm-addon-list li { margin: 0 0 4px; }
-/* The Undo record's table scrolls inside its card rather than widening the page. */
-.aiwm-more #aiwm-undo table { display: block; max-width: 100%; overflow-x: auto; }
 .aiwm-more summary { cursor: pointer; font-weight: 600; min-height: 28px; line-height: 28px; }
 .aiwm-more details > * + * { margin-top: 12px; }
 .aiwm-more details h2 { font-size: 18px; }
@@ -158,11 +164,13 @@ body.aiwm-phone { margin: 0; background: #FFFFFF; }
 
 /* At phone width a table's rows stack, each cell after the first under its column's name (#325). */
 @media (max-width: 600px) {
+	.aiwm-tabs { gap: 0; }
+	.aiwm-tab { padding: 0 8px; font-size: 14px; } /* every tab fits at 320px, so none is cut at either edge (#342) */
 	.aiwm-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 	.aiwm-table, .aiwm-table tbody, .aiwm-table tr, .aiwm-table td { display: block; width: 100%; box-sizing: border-box; }
 	.aiwm .aiwm-table td { padding: 6px 14px; }
 	.aiwm-table tr { padding: 6px 0; border-top: 1px solid #E8E8ED; }
 	.aiwm-table tr:first-child { border-top: 0; }
-	.aiwm-table td:not(:first-child)[data-label]:not(:empty)::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #515154; }
+	.aiwm-table td:not(:first-child)[data-label]:not([data-label=""]):not(:empty)::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #515154; }
 	.aiwm-table td:not(:first-child):empty { display: none; }
 }

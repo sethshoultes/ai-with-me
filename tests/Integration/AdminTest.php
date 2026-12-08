@@ -9,6 +9,7 @@
 use AIWithMe\Admin\Connections;
 use AIWithMe\Admin\Health;
 use AIWithMe\Admin\Menu;
+use AIWithMe\Admin\Table;
 use AIWithMe\Admin\Steps;
 use AIWithMe\Features;
 use AIWithMe\Mcp\Server;
@@ -842,8 +843,9 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertLessThan( strpos( $page, '>no topics</p>' ), strpos( $page, '>newest note</p>' ), 'newest first' );
 		$this->assertLessThan( strpos( $page, '>older &lt;b&gt;note&lt;/b&gt;</p>' ), strpos( $page, '>no topics</p>' ) );
 		$this->assertStringContainsString( '<p class="aiwm-note-text">older &lt;b&gt;note&lt;/b&gt;</p>', $page, 'escaped' );
+		$this->assertStringContainsString( '<p class="aiwm-note-line">older &lt;b&gt;note&lt;/b&gt;</p>', $page, 'the first line, escaped too' );
 		$this->assertStringContainsString( '<td data-label="Topics">cats, dogs</td>', $page );
-		$this->assertStringContainsString( '<td data-label="Saved" class="aiwm-muted">' . $date( '2026-03-04 10:00:00' ) . '</td>', $page );
+		$this->assertStringContainsString( '<td data-label="Saved"><span class="aiwm-muted">' . $date( '2026-03-04 10:00:00' ) . '</span></td>', $page );
 		$this->assertStringNotContainsString( 'the other user note', $page, 'only the viewer\'s own' );
 		$this->assertStringNotContainsString( 'Show all', $page );
 		// Which app saved a note, and whether that connection has ended: the viewer's live app keeps its name
@@ -854,9 +856,16 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<td data-label="Saved by">Example App</td>', $page );
 		$this->assertStringContainsString( '<td data-label="Saved by">Muse, no longer connected</td>', $page );
 		$this->assertStringContainsString( '<section id="aiwm-notes"', $page );
+		// The row opens on the first line only, cut past 90 characters to 89 and an ellipsis; 90 stays whole.
+		$put( $this->author, str_repeat( 'a', 95 ) . "\nsecond line", array(), '2026-05-03 10:00:00' );
+		$put( $this->author, str_repeat( 'b', 90 ), array(), '2026-05-04 10:00:00' );
+		$page = $this->menu_page( $this->author, 'memory' );
+		$this->assertStringContainsString( '<p class="aiwm-note-line">' . str_repeat( 'a', 89 ) . '…</p>', $page, 'cut to 89 and an ellipsis' );
+		$this->assertStringContainsString( '<p class="aiwm-note-line">' . str_repeat( 'b', 90 ) . '</p>', $page, 'exactly 90 is not cut' );
+		$this->assertStringContainsString( '<p class="aiwm-note-text">' . str_repeat( 'a', 95 ) . "\nsecond line</p>", $page, 'Read it all has the whole note' );
 
 		// Past 20 rows: the newest 20, and Show all with the count; asked for, all of them, no script needed.
-		for ( $i = 0; $i < 48; ++$i ) {
+		for ( $i = 0; $i < 46; ++$i ) {
 			$put( $this->author, "bulk {$i}", array(), '2025-06-01 10:00:00' );
 		}
 		$page = $this->menu_page( $this->author, 'memory' );
@@ -1193,6 +1202,8 @@ class AdminTest extends WP_UnitTestCase {
 		unset( $_GET['app'] );
 		$this->assertMatchesRegularExpression( '#aria-selected="true" data-aiwm-pick="gemini"#', $page, 'lowercased and cleaned, it is the Gemini pill' );
 		$this->assertStringNotContainsString( 'GEM', $page, 'the sent value is never echoed' );
+		$css = (string) file_get_contents( dirname( AIWM_FILE ) . '/assets/admin.css' );
+		$this->assertStringContainsString( '.aiwm-pill .aiwm-muted { margin-left: .3em; }', $css, '#342: a flex pill drops the space before "(connected)"' );
 		$js = (string) file_get_contents( dirname( AIWM_FILE ) . '/assets/admin.js' );
 		$this->assertStringContainsString( "e.preventDefault(); // A link pill still works without this script.\n\t\t\tpick( t );", $js, 'with the script, a pill switches in place' );
 		$this->assertStringContainsString( "if ( 'tab' === b.getAttribute( 'role' ) ) {", $js, 'the script keeps aria-selected on the box\'s links' );
@@ -1647,6 +1658,61 @@ class AdminTest extends WP_UnitTestCase {
 		$off = esc_html( 'Off until you tick it. Then, under Your AI apps, an administrator can let their own app switch AI With Me\'s settings off.' );
 		$this->assertMatchesRegularExpression( '#name="aiwm_features\[settings\]"[^<]*>[^<]*</label> +' . preg_quote( $off, '#' ) . '</td>#', $page );
 		$this->assertSame( 1, substr_count( $page, $off ) );
+	}
+
+	/** One table for every list that grows (#325): named cells, 20 rows, then Show all with the count, and all on asking. */
+	public function test_the_table_helper_shows_twenty_then_show_all_and_names_each_cell(): void {
+		$rows = array();
+		for ( $i = 1; $i <= 25; ++$i ) {
+			$rows[] = array( esc_html( "Row {$i}" ), '<em>cell</em>', '' );
+		}
+		$out = Table::render( 'things', array( 'What', 'Kind', '' ), $rows, Menu::url( 'more' ) );
+		$this->assertStringContainsString( '<table class="widefat striped aiwm-table"><thead><tr><th scope="col">What</th><th scope="col">Kind</th><th scope="col"></th></tr></thead>', $out );
+		$this->assertSame( 20, substr_count( $out, '<td data-label="What">' ) );
+		$this->assertStringContainsString( '<td data-label="Kind"><em>cell</em></td><td data-label=""></td>', $out, 'cells as given, each named' );
+		$this->assertStringContainsString( '>Show all 25</a>', $out );
+		$this->assertStringContainsString( esc_url( add_query_arg( 'all', 'things', Menu::url( 'more' ) ) . '#aiwm-things-list' ), $out );
+		$_GET['all'] = 'things';
+		$all         = Table::render( 'things', array( 'What', 'Kind', '' ), $rows, Menu::url( 'more' ) );
+		unset( $_GET['all'] );
+		$this->assertSame( 25, substr_count( $all, '<td data-label="What">' ) );
+		$this->assertStringNotContainsString( 'Show all', $all );
+		$this->assertStringContainsString( '>Show all 40</a>', Table::render( 'things', array( 'What' ), array( array( 'a' ) ), Menu::url( 'more' ), 40 ), 'a count larger than the rows read' );
+		$this->assertStringNotContainsString( 'Show all', Table::render( 'things', array( 'What' ), array( array( 'a' ) ), Menu::url( 'more' ) ) );
+		$this->assertStringNotContainsString( 'page=ai-with-me&tab', $out, 'the Show all link is escaped' );
+		// Only the list's own key shows it all, read as sanitize_key reads it; any other ?all= leaves it at 20.
+		$asks = array(
+			'other'      => 20,
+			'Things'     => 25,
+			'things"><x' => 20,
+		);
+		foreach ( $asks as $asked => $shown ) {
+			$_GET['all'] = $asked;
+			$some        = Table::render( 'things', array( 'What', 'Kind', '' ), $rows, Menu::url( 'more' ) );
+			unset( $_GET['all'] );
+			$this->assertSame( $shown, substr_count( $some, '<td data-label="What">' ), "all={$asked}" );
+		}
+		// A head is text: escaped in the header, and as the attribute naming each cell.
+		$named = Table::render( 'things', array( 'A & <b>B</b>' ), array( array( 'x' ) ), Menu::url( 'more' ) );
+		$this->assertStringContainsString( '<th scope="col">A &amp; &lt;b&gt;B&lt;/b&gt;</th>', $named );
+		$this->assertStringContainsString( '<td data-label="A &amp; &lt;b&gt;B&lt;/b&gt;">x</td>', $named );
+		// Show all on More opens its own fold, so the list it asked for is in view.
+		$folds = array(
+			'publishes'       => 'aiwm-undo',
+			'setting-changes' => 'aiwm-setting-changes',
+		);
+		foreach ( $folds as $key => $fold ) {
+			$this->assertStringContainsString( '<details id="' . $fold . '">', $this->menu_page( $this->admin, 'more' ), "{$fold} starts shut" );
+			$_GET['all'] = $key;
+			$page        = $this->menu_page( $this->admin, 'more' );
+			unset( $_GET['all'] );
+			$this->assertStringContainsString( '<details id="' . $fold . '" open>', $page, "all={$key}" );
+		}
+		// #335: a muted line in a cell is its own 13px line, and a confirm opens within its cell's width.
+		$css = (string) file_get_contents( dirname( AIWM_FILE ) . '/assets/admin.css' );
+		$this->assertStringContainsString( '.aiwm .aiwm-table td .aiwm-muted { display: block; line-height: 1.5; }', $css );
+		$this->assertStringContainsString( '.aiwm .aiwm-table details.aiwm-ask[open] { max-width: 15rem; box-sizing: border-box; }', $css );
+		$this->assertStringContainsString( '@media (min-width: 601px) { .aiwm .aiwm-table td:has(> details.aiwm-ask) { width: 15rem; } }', $css );
 	}
 }
 
