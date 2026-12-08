@@ -337,9 +337,8 @@ final class Menu {
 		return $out;
 	}
 
-	/** The notes the list shows, newest first, before its "Show all" link (#325), and the most it reads when asked. */
-	private const NOTES_SHOWN = 20;
-	private const NOTES_ALL   = 1000;
+	/** The most notes the list reads when it is shown in full (Table::all); otherwise Table::SHOWN (#325). */
+	private const NOTES_ALL = 1000;
 
 	/**
 	 * The stores of the switched-on features that keep notes, or null when one uses a store other than the site's own
@@ -404,12 +403,11 @@ final class Menu {
 	}
 
 	/**
-	 * Your notes (#325): the viewer's own as a table, newest first, one row each with its first line, topics, the app
-	 * that saved it and when; the row opens to the whole note. Past NOTES_SHOWN, "Show all", with no script.
+	 * Your notes (#325): the viewer's own as a table (Table), newest first, one row each with its first line, topics,
+	 * the app that saved it and when; the row opens to the whole note.
 	 */
 	private static function your_notes( int $viewer ): void {
-		$all   = isset( $_GET['all'] ) && 'notes' === sanitize_key( wp_unslash( $_GET['all'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which list to show in full, nothing more.
-		$notes = self::notes_list( $viewer, $all ? self::NOTES_ALL : self::NOTES_SHOWN + 1 );
+		$notes = self::notes_list( $viewer, Table::all( 'notes' ) ? self::NOTES_ALL : Table::SHOWN );
 		if ( null === $notes ) {
 			echo '<p>' . esc_html( array() === self::note_stores() ? __( 'No notes yet.', 'ai-with-me' ) : __( 'Your notes cannot be listed here.', 'ai-with-me' ) ) . '</p>'; // #192: none on yet is no notes, not an error
 			return;
@@ -420,33 +418,20 @@ final class Menu {
 		}
 		global $wpdb;
 		$live = $wpdb->get_col( $wpdb->prepare( 'SELECT client_name FROM %i WHERE user_id = %d AND revoked_at IS NULL', $wpdb->prefix . Plugin::PREFIX . 'grants', $viewer ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the apps this person still has, so a note can say its connection ended.
-		$head = array( __( 'Note', 'ai-with-me' ), __( 'Topics', 'ai-with-me' ), __( 'Saved by', 'ai-with-me' ), __( 'Saved', 'ai-with-me' ) );
-		echo '<div class="aiwm-scroll" id="aiwm-notes-list"><table class="widefat striped aiwm-table"><thead><tr><th scope="col">' . implode( '</th><th scope="col">', array_map( 'esc_html', $head ) ) . '</th></tr></thead><tbody>';
-		foreach ( array_slice( $notes, 0, $all ? self::NOTES_ALL : self::NOTES_SHOWN ) as $note ) {
+		$rows = array();
+		foreach ( $notes as $note ) {
 			$line = trim( (string) strtok( trim( $note->body ), "\n" ) );
 			$src  = is_string( $note->fields['source'] ?? null ) ? $note->fields['source'] : '';
-			/* translators: %s: the AI app that saved the note. */
-			$by = '' === $src ? '' : ( in_array( $src, $live, true ) ? $src : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) );
-			printf(
-				'<tr><td data-label="%1$s"><p class="aiwm-note-line">%2$s</p><details class="aiwm-open"><summary>%3$s</summary><p class="aiwm-note-text">%4$s</p></details></td><td data-label="%5$s">%6$s</td><td data-label="%7$s">%8$s</td><td data-label="%9$s" class="aiwm-muted">%10$s</td></tr>',
-				esc_attr( $head[0] ),
-				esc_html( mb_strlen( $line ) > 90 ? rtrim( mb_substr( $line, 0, 89 ) ) . '…' : $line ),
-				esc_html__( 'Read it all', 'ai-with-me' ),
-				esc_html( $note->body ),
-				esc_attr( $head[1] ),
+			// translators: %s: the AI app that saved the note.
+			$by     = '' === $src ? '' : ( in_array( $src, $live, true ) ? $src : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) );
+			$rows[] = array(
+				'<p class="aiwm-note-line">' . esc_html( mb_strlen( $line ) > 90 ? rtrim( mb_substr( $line, 0, 89 ) ) . '…' : $line ) . '</p><details class="aiwm-open"><summary>' . esc_html__( 'Read it all', 'ai-with-me' ) . '</summary><p class="aiwm-note-text">' . esc_html( $note->body ) . '</p></details>',
 				esc_html( is_array( $note->fields['topics'] ?? null ) ? implode( ', ', $note->fields['topics'] ) : '' ),
-				esc_attr( $head[2] ),
 				esc_html( $by ),
-				esc_attr( $head[3] ),
-				esc_html( self::when( $note->updated ) ) // With its time and zone: the app writes a body in its person's own day (#237).
+				'<span class="aiwm-muted">' . esc_html( self::when( $note->updated ) ) . '</span>', // With its time and zone: the app writes a body in its person's own day (#237).
 			);
 		}
-		echo '</tbody></table></div>';
-		$count = self::notes_count( $viewer );
-		if ( ! $all && count( $notes ) > self::NOTES_SHOWN ) {
-			/* translators: %s: how many notes there are. */
-			printf( '<p><a href="%s#aiwm-notes-list">%s</a></p>', esc_url( add_query_arg( 'all', 'notes', self::url( 'memory' ) ) ), esc_html( null === $count ? __( 'Show all', 'ai-with-me' ) : sprintf( __( 'Show all %s', 'ai-with-me' ), number_format_i18n( $count ) ) ) );
-		}
+		echo Table::render( 'notes', array( __( 'Note', 'ai-with-me' ), __( 'Topics', 'ai-with-me' ), __( 'Saved by', 'ai-with-me' ), __( 'Saved', 'ai-with-me' ) ), $rows, self::url( 'memory' ), self::notes_count( $viewer ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 	}
 
 	/** More: add-ons, agent sign-in and the undo list, one plain section each. */
@@ -465,14 +450,15 @@ final class Menu {
 		Publish::render_record( $viewer );
 		$record = (string) ob_get_clean();
 		printf(
-			'<details id="aiwm-undo"><summary>%s</summary><p>%s</p>%s</details>',
+			'<details id="aiwm-undo"%s><summary>%s</summary><p>%s</p>%s</details>',
+			Table::all( 'publishes' ) ? ' open' : '', // Show all opens it on its list (#325)
 			esc_html__( 'Undo what an AI published', 'ai-with-me' ),
 			esc_html__( 'Posts an app published itself. A post made from a team note is listed with it, on the Memory tab, instead.', 'ai-with-me' ),
 			'' === $record ? '<p>' . esc_html__( 'Nothing an AI app published is listed yet.', 'ai-with-me' ) . '</p>' : $record // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		);
 		// Settings changes by AI apps (#177), for an administrator, always, so an empty list says so (#208).
 		if ( current_user_can( 'manage_options' ) ) {
-			printf( '<details id="aiwm-setting-changes"><summary>%s</summary>', esc_html__( 'Undo a settings change by an AI', 'ai-with-me' ) );
+			printf( '<details id="aiwm-setting-changes"%s><summary>%s</summary>', Table::all( 'setting-changes' ) ? ' open' : '', esc_html__( 'Undo a settings change by an AI', 'ai-with-me' ) );
 			Settings::render_record( $viewer );
 			echo '</details>';
 		}

@@ -1100,6 +1100,30 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'public' ), $this->levels_of( $this->allow_with( array( 'public' ) ) ), 'never a level the person did not tick' );
 	}
 
+	public function test_with_tasks_and_no_memory_the_allow_screen_speaks_of_tasks_and_offers_no_team(): void {
+		$this->tasks_feature();
+		add_filter( Levels::KNOWN_FILTER, static fn( $levels ) => array_merge( (array) $levels, array( 'team' ) ) );
+		$body = $this->get( $this->query() )->body;
+		$this->assertSame( array( 'public', 'private' ), array_keys( self::level_boxes( $body ) ), 'no Team box without Memory' );
+		$this->assertStringContainsString( 'Your tasks have levels. Pick which ones this app reads and writes.', $body );
+		$this->assertStringContainsString( 'Personal tasks. Off unless you trust this app.', $body );
+		$this->assertStringContainsString( 'Tasks any of your AIs may see.', $body );
+		$box = substr( $body, (int) strpos( $body, '<fieldset class="levels">' ) );
+		$this->assertStringNotContainsString( 'notes', substr( $box, 0, (int) strpos( $box, '</fieldset>' ) ), 'the levels box speaks only of tasks' );
+		$this->assertSame( 400, $this->allow_with( array( 'team' ) )->status, 'a posted Team is refused' );
+		$this->assertSame( array( 'private' ), $this->levels_of( $this->allow_with( array( 'private' ) ) ) );
+	}
+
+	public function test_with_memory_too_the_allow_screen_keeps_its_notes_words_and_team(): void {
+		$this->memory_feature();
+		$this->tasks_feature();
+		add_filter( Levels::KNOWN_FILTER, static fn( $levels ) => array_merge( (array) $levels, array( 'team' ) ) );
+		$body = $this->get( $this->query() )->body;
+		$this->assertSame( array( 'public', 'private', 'team' ), array_keys( self::level_boxes( $body ) ) );
+		$this->assertStringContainsString( 'Your notes have levels. Pick which ones this app reads and writes.', $body );
+		$this->assertSame( array( 'team' ), $this->levels_of( $this->allow_with( array( 'team' ) ) ) );
+	}
+
 	public function test_without_the_memory_feature_posted_levels_are_ignored_and_the_code_holds_public(): void {
 		$this->assertSame( Levels::DEFAULT, $this->levels_of( $this->allow_with( array( 'team', 'private' ) ) ) );
 		$this->assertSame( Levels::DEFAULT, $this->levels_of( $this->allow_with( null ) ) );

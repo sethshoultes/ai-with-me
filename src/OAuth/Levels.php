@@ -98,6 +98,16 @@ final class Levels {
 		return array() !== array_intersect( self::FEATURES, array_column( is_array( $approvals ) ? array_filter( $approvals, 'is_array' ) : array(), 'feature' ) );
 	}
 
+	/** Whether stored approvals include a Memory tool: notes, and Team with them, are Memory's. */
+	public static function holds_memory( mixed $approvals ): bool {
+		return in_array( 'memory', array_column( is_array( $approvals ) ? array_filter( $approvals, 'is_array' ) : array(), 'feature' ), true );
+	}
+
+	/** @return string[] The levels a grant with these approvals may hold: known(), with Team only for a Memory grant. */
+	public static function offered( mixed $approvals ): array {
+		return self::holds_memory( $approvals ) ? self::known() : array_values( array_diff( self::known(), array( 'team' ) ) );
+	}
+
 	/** Whether a FEATURES feature is on, so a connection's levels mean something on this site. */
 	public static function feature_on(): bool {
 		return array() !== array_filter( self::FEATURES, array( \AIWithMe\Features::class, 'is_on' ) );

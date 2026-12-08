@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.14
+Stable tag: 0.4.15
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -141,6 +141,13 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.15 =
+* Your AI apps: May do and Can see save only when you press Save, never on a pick or a tick. Save stays grey until something changed. On someone else's connection, unticking a level first says that only that person can turn it back on.
+* Your AI apps: that warning shows with JavaScript off too, and a level saved off on someone else's connection greys out at once, as it does after a reload.
+* Your AI apps: "(connected)" keeps its space, the tabs fit on a phone, and a row in Your notes opens wherever you click it.
+* More: the two undo lists are tables. A published post that has changed since says "Changed since" instead of offering an Undo that can only fail.
+* An app connected with Tasks and no Memory is never offered Team, and its Allow screen and row talk about tasks, not notes.
 
 = 0.4.14 =
 * Your AI apps is one box, the same as on ai-with-me.com: each app with what it may do, its Can see levels and where publishing stands. A button there brings you back to the app it changed.

@@ -93,7 +93,9 @@ final class Connections {
 				'abilities' => Features::for_grant( $served, Ceiling::can_publish( (string) $g->role ) ? $g->publish_on : null, Settings::served( $g->settings_on, (string) $g->role, (int) $g->user_id, (bool) $g->outside ) ),
 				'role'      => (string) $g->role,
 				'leveled'   => Levels::holds_levels( $approved ),
-				'levels'    => Levels::decode( $g->memory_levels ),
+				'notes'     => Levels::holds_memory( $approved ),
+				'offered'   => Levels::offered( $approved ),
+				'levels'    => array_values( array_intersect( Levels::decode( $g->memory_levels ), Levels::offered( $approved ) ) ),
 				'gate'      => null !== $g->publish_on,
 				'opens'     => Ceiling::can_publish( (string) $g->role ),
 				'settings'  => null !== $g->settings_on, // Settings (#177): only an administrator's own app, never outside (#97).
@@ -382,7 +384,7 @@ final class Connections {
 		if ( array() === $levels ) {
 			return new WP_Error( 'aiwm_forbidden', Consent::no_levels() );
 		}
-		$levels = Consent::posted_levels( $levels );
+		$levels = Consent::posted_levels( $levels, Levels::offered( json_decode( (string) $grant->abilities, true ) ) );
 		if ( null === $levels ) {
 			return new WP_Error( 'aiwm_forbidden', Levels::choose( __( 'this app', 'ai-with-me' ) ) );
 		}
@@ -430,7 +432,7 @@ final class Connections {
 		self::role_select( $row );
 		if ( $row['leveled'] && Levels::feature_on() ) {
 			self::levels_ticks( $row );
-		} elseif ( Levels::feature_on() ) {
+		} elseif ( Features::is_on( 'memory' ) ) { // Only where connecting again can add Memory.
 			printf( '<span class="description aiwm-why">%s</span> ', esc_html__( "Can't use notes: it wasn't given memory when it connected. Connect it again to add it.", 'ai-with-me' ) );
 		}
 		// Every row says where publishing stands, and why when it can't; only its own person may let it publish.
@@ -566,33 +568,34 @@ final class Connections {
 		}
 		echo '</select>';
 		wp_nonce_field( 'aiwm_role_' . $row['grant_id'] );
-		// admin.js saves on change; without a script the form submits with this button.
+		// Saved only by this button (#342): admin.js sends it in place; without a script the form submits as usual.
 		printf(
-			' <noscript><button type="submit" class="aiwm-text-button">%s</button></noscript><span class="aiwm-saved" role="status" hidden>&#10003; %s</span></form> ',
+			' <button type="submit" class="aiwm-save">%s</button><span class="aiwm-saved" role="status" hidden>&#10003; %s</span></form> ',
 			esc_html__( 'Save', 'ai-with-me' ),
 			esc_html__( 'Saved', 'ai-with-me' )
 		);
 	}
 
-	/** "Can see": the connection's memory levels as ticks in their own form, saved on change by admin.js. */
+	/** "Can see": the connection's levels as ticks in their own form, saved only by its Save; on someone else's, a level unticked says first who can give it back. */
 	private static function levels_ticks( array $row ): void {
 		printf(
-			'<form method="post" action="%s" class="aiwm-levels" data-aiwm-role data-aiwm-none="%s"><input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="%d">%s<span>%s</span><span class="aiwm-ticks">',
+			'<form method="post" action="%s" class="aiwm-levels" data-aiwm-role data-aiwm-none="%s"%s><input type="hidden" name="action" value="aiwm_levels"><input type="hidden" name="grant_id" value="%d">%s<span>%s</span><span class="aiwm-ticks">',
 			esc_url( admin_url( 'admin-post.php' ) ),
 			esc_attr( Consent::no_levels() ),
+			get_current_user_id() !== $row['user_id'] ? ' data-aiwm-only="' . esc_attr( sprintf( /* translators: 1: the person the app acts as, 2: the levels unticked, filled in by admin.js. */ __( 'Once you save, only %1$s can turn %2$s back on.', 'ai-with-me' ), $row['user'], '{levels}' ) ) . '"' : '',
 			(int) $row['grant_id'],
 			self::app_field( $row ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-			esc_html__( 'Uses notes. Can see', 'ai-with-me' )
+			$row['notes'] ? esc_html__( 'Uses notes. Can see', 'ai-with-me' ) : esc_html__( 'Uses tasks. Can see', 'ai-with-me' )
 		);
-		foreach ( Levels::labels() as $level => $label ) {
+		foreach ( array_intersect_key( Levels::labels(), array_flip( $row['offered'] ) ) as $level => $label ) {
 			$held = in_array( $level, $row['levels'], true );
 			// Someone else's connection: a held level can be unticked, one it lacks cannot be ticked.
 			printf( '<label><input type="checkbox" name="levels[]" value="%s"%s%s> %s</label>', esc_attr( $level ), checked( $held, true, false ), disabled( ! $held && get_current_user_id() !== $row['user_id'], true, false ), esc_html( $label ) );
 		}
 		wp_nonce_field( 'aiwm_levels_' . $row['grant_id'] );
 		printf(
-			'</span>%s <noscript><button type="submit" class="aiwm-text-button">%s</button></noscript><span class="aiwm-saved" role="status" hidden>&#10003; %s</span><span class="aiwm-refused" role="alert" hidden></span></form> ',
-			get_current_user_id() !== $row['user_id'] && array_diff( array_keys( Levels::labels() ), $row['levels'] ) ? '<span class="aiwm-levels-why">' . esc_html( sprintf( /* translators: %s: the person the app acts as. */ count( $row['levels'] ) < 2 ? __( 'Only %s can tick a greyed box.', 'ai-with-me' ) : __( 'Only %s can tick a greyed box. You can untick a ticked one.', 'ai-with-me' ), $row['user'] ) ) . '</span>' : '',
+			'</span>%s <span class="aiwm-pending" role="status" hidden></span><button type="submit" class="aiwm-save">%s</button><span class="aiwm-saved" role="status" hidden>&#10003; %s</span><span class="aiwm-refused" role="alert" hidden></span></form> ',
+			( get_current_user_id() !== $row['user_id'] && array_diff( $row['offered'], $row['levels'] ) ? '<span class="aiwm-levels-why">' . esc_html( sprintf( /* translators: 1: the person the app acts as, 2: the levels it lacks. */ __( 'Only %1$s can turn %2$s back on.', 'ai-with-me' ), $row['user'], wp_sprintf_l( '%l', array_values( array_intersect_key( Levels::labels(), array_flip( array_diff( $row['offered'], $row['levels'] ) ) ) ) ) ) ) . '</span>' : '' ) . ( get_current_user_id() !== $row['user_id'] ? '<noscript><span class="aiwm-pending">' . esc_html( sprintf( /* translators: 1: the person the app acts as, 2: what is unticked. */ __( 'Once you save, only %1$s can turn %2$s back on.', 'ai-with-me' ), $row['user'], __( 'a level you untick', 'ai-with-me' ) ) ) . '</span></noscript>' : '' ),
 			esc_html__( 'Save', 'ai-with-me' ),
 			esc_html__( 'Saved', 'ai-with-me' )
 		);
@@ -727,7 +730,7 @@ final class Connections {
 	private static function allowed( int $grant_id, int $viewer_id ): \stdClass|WP_Error {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$grant = self::may_view( $viewer_id ) ? $wpdb->get_row( $wpdb->prepare( 'SELECT id, user_id, client_id, client_name, role, memory_levels, settings_on, outside FROM %i WHERE id = %d AND revoked_at IS NULL', self::table(), $grant_id ) ) : null;
+		$grant = self::may_view( $viewer_id ) ? $wpdb->get_row( $wpdb->prepare( 'SELECT id, user_id, client_id, client_name, abilities, role, memory_levels, settings_on, outside FROM %i WHERE id = %d AND revoked_at IS NULL', self::table(), $grant_id ) ) : null;
 		if ( null === $grant || ( (int) $grant->user_id !== $viewer_id && ! user_can( $viewer_id, 'manage_options' ) ) ) {
 			return new WP_Error( 'aiwm_no_connection', __( 'That connection does not exist or is already disconnected.', 'ai-with-me' ) );
 		}

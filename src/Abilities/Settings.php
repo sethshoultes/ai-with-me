@@ -13,6 +13,7 @@ namespace AIWithMe\Abilities;
 
 use AIWithMe\Admin\Connections;
 use AIWithMe\Admin\Menu;
+use AIWithMe\Admin\Table;
 use AIWithMe\Connection;
 use AIWithMe\Features;
 use AIWithMe\OAuth\RateLimit;
@@ -292,13 +293,21 @@ final class Settings {
 			echo '<p>' . esc_html__( 'No changes yet.', 'ai-with-me' ) . '</p>';
 			return;
 		}
-		echo '<ul class="aiwm-setting-changes">';
+		$cells = array();
 		foreach ( $rows as $r ) {
 			$feature = self::ALLOWLIST[ $r->setting ] ?? '';
 			$label   = self::label( $feature );
 			$user    = get_userdata( (int) $r->user_id );
-			printf(
-				'<li>%s <span class="aiwm-muted">%s</span> ',
+			ob_start();
+			if ( null === $r->undone_at && '' !== $feature && self::latest( $r ) ) {
+				/* translators: %s: a feature's label. */
+				Connections::button( 'aiwm_setting_undo', (int) $r->id, __( 'Undo', 'ai-with-me' ), 'button', sprintf( __( 'This switches %s back on for every app that approved it.', 'ai-with-me' ), $label ) );
+			} elseif ( null !== $r->undone_at ) {
+				esc_html_e( 'Undone', 'ai-with-me' );
+			} else {
+				esc_html_e( 'Changed again since', 'ai-with-me' );
+			}
+			$cells[] = array(
 				esc_html(
 					sprintf(
 						/* translators: 1: the app's own name for itself, 2: a person's display name, 3: a feature's label. */
@@ -308,19 +317,13 @@ final class Settings {
 						$label
 					)
 				),
-				esc_html( Menu::when( (string) $r->done_at ) )
+				'<span class="aiwm-muted">' . esc_html( Menu::when( (string) $r->done_at ) ) . '</span>',
+				(string) ob_get_clean(),
 			);
-			if ( null === $r->undone_at && '' !== $feature && self::latest( $r ) ) {
-				/* translators: %s: a feature's label. */
-				Connections::button( 'aiwm_setting_undo', (int) $r->id, __( 'Undo', 'ai-with-me' ), 'aiwm-text-button', sprintf( __( 'This switches %s back on for every app that approved it.', 'ai-with-me' ), $label ) );
-			} elseif ( null !== $r->undone_at ) {
-				esc_html_e( 'Undone', 'ai-with-me' );
-			} else {
-				esc_html_e( 'Changed again since', 'ai-with-me' );
-			}
-			echo '</li>';
 		}
-		echo '</ul>';
+		/* translators: %s: how many settings changes AI apps made. */
+		printf( '<h2 id="aiwm-setting-changes-h">%s</h2>', esc_html( sprintf( __( 'Settings changed by AI apps (%s)', 'ai-with-me' ), number_format_i18n( count( $rows ) ) ) ) );
+		echo Table::render( 'setting-changes', array( __( 'What', 'ai-with-me' ), __( 'When', 'ai-with-me' ), '' ), $cells, Menu::url( 'more' ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 	}
 
 	/**
