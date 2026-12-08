@@ -5,7 +5,11 @@
  * @package AIWithMe
  */
 
+use AIWithMe\Abilities\Media;
 use AIWithMe\Abilities\Publish;
+use AIWithMe\Abilities\Terms;
+use AIWithMe\Abilities\Write;
+use AIWithMe\Abilities\Writes;
 use AIWithMe\Admin\Connections;
 use AIWithMe\Admin\Menu;
 use AIWithMe\Features;
@@ -137,14 +141,15 @@ class PublishTest extends WP_UnitTestCase {
 
 	/**
 	 * #288: Allow never opens publishing, whatever May do it picked. The Allow screen says publishing stays off until
-	 * "Let it publish" under Your AI apps, and only that press opens it.
+	 * "Let it publish" under Your AI apps, and only that press opens it. A May do that may publish lists the tools from
+	 * the start (#352); drafts only never does.
 	 */
 	public function test_a_new_grant_starts_with_the_publish_gate_closed_whatever_its_may_do(): void {
 		$served = static fn( int $g ) => array_values( array_intersect( Features::publish_tools(), Tokens::validate_access( Tokens::issue_pair( $g, null )['access_token'] )->abilities ) );
 		foreach ( array( 'drafts', 'author', 'editor', 'administrator' ) as $role ) {
 			$g = $this->grant( $this->admin, null, 'Example App', $role );
 			$this->assertNull( self::publish_on( $g ), $role );
-			$this->assertSame( array(), $served( $g ), $role );
+			$this->assertSame( 'drafts' === $role ? array() : Features::publish_tools(), $served( $g ), $role );
 		}
 		// An Author grant on a fresh Allow publishes only once its person presses Let it publish.
 		$g  = $this->grant( $this->author, null, 'Example App', 'author' );
@@ -325,7 +330,9 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertSame( 'publishing_off', Publish::publish( array( 'post_id' => $id ) )->get_error_code(), 'in-process, no connection' );
 		$g = $this->grant( $this->author, null, 'Example App', 'drafts' );
 		$this->as_connection( $this->author, $g );
-		$this->assertSame( 'publishing_off', Publish::publish( array( 'post_id' => $id ) )->get_error_code(), 'gate closed' );
+		$closed = Publish::publish( array( 'post_id' => $id ) );
+		$this->assertSame( 'publishing_off', $closed->get_error_code(), 'gate closed' );
+		$this->assertStringContainsString( 'can press Let it publish on its row', $closed->get_error_message(), 'the gate: its own person, on its row (#352)' );
 		self::sign_in( null );
 		$this->set_role_as( $this->author, $g, 'author' );
 		$this->as_connection( $this->author, $g );
@@ -334,6 +341,15 @@ class PublishTest extends WP_UnitTestCase {
 		$this->switch_feature( 'publish', true );
 		wp_set_current_user( $this->other );
 		$this->assertSame( 'publishing_off', Publish::publish( array( 'post_id' => $id ) )->get_error_code(), 'a grant of another user' );
+
+		// Demoted below Author with the gate closed: the tools are still listed (the grant's ceiling may publish), but
+		// their row has no Let it publish, so the refusal says this person may not publish here (#352 follow-up).
+		self::sign_in( null );
+		( new \WP_User( $this->author ) )->set_role( 'contributor' );
+		$this->as_connection( $this->author, $g );
+		$demoted = Publish::publish( array( 'post_id' => $id ) );
+		$this->assertSame( 'cannot_publish', $demoted->get_error_code(), 'demoted' );
+		$this->assertSame( 'The person this app signs in as may not publish posts on this site.', $demoted->get_error_message() );
 		$this->assertSame( 'draft', get_post_status( $id ) );
 		$this->assertSame( array(), self::records( $id ) );
 	}
@@ -526,6 +542,302 @@ class PublishTest extends WP_UnitTestCase {
 		remove_filter( 'query', $block );
 		$this->assertSame( 'record_failed', $r->get_error_code() );
 		$this->assertSame( 'draft', get_post_status( $id ) );
+	}
+
+	// What AI apps change besides publishing (#344): one record per draft, edit, image and terms change.
+
+	/** The rows of the writes record, oldest first. */
+	private static function writes(): array {
+		global $wpdb;
+		return $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i ORDER BY id', $wpdb->prefix . 'aiwm_writes' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/** One ability run as the signed-in connection. */
+	private static function ability( string $name, array $input ): mixed {
+		return wp_get_ability( $name )->execute( $input );
+	}
+
+	public function test_each_ai_write_leaves_one_done_record_naming_its_app(): void {
+		$g = $this->grant( $this->author, null, 'Example App', 'author' );
+		$this->as_connection( $this->author, $g );
+		$made = self::ability( Write::CREATE_NAME, array( 'title' => 'From the app', 'markdown' => 'Hello.' ) );
+		$this->assertNotWPError( $made );
+		$id = (int) $made['id'];
+		$this->assertNotWPError( self::ability( Write::UPDATE_NAME, array( 'post_id' => $id, 'title' => 'Changed by the app' ) ) );
+		$img = self::ability( Media::NAME, array( 'data_base64' => base64_encode( (string) file_get_contents( __DIR__ . '/../fixtures/pixel.png' ) ), 'filename' => 'pixel.png' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertNotWPError( $img );
+		self::factory()->term->create( array( 'taxonomy' => 'post_tag', 'name' => 'one' ) ); // An author may use a tag, not make one.
+		$this->assertNotWPError( self::ability( Terms::NAME, array( 'post_id' => $id, 'tags' => array( 'one' ) ) ) );
+		$rows = self::writes();
+		$this->assertSame( array( 'create', 'edit', 'image', 'terms' ), array_column( $rows, 'action' ) );
+		$this->assertSame( array( (string) $id, (string) $id, (string) $img['id'], (string) $id ), array_column( $rows, 'post_id' ), 'each names its post, an image its attachment' );
+		$this->assertSame( array( (string) $g ), array_values( array_unique( array_column( $rows, 'grant_id' ) ) ) );
+		$this->assertSame( array( 'Example App' ), array_values( array_unique( array_column( $rows, 'client_name' ) ) ) );
+		$this->assertSame( array( (string) $this->author ), array_values( array_unique( array_column( $rows, 'user_id' ) ) ) );
+		$this->assertNotContains( null, array_column( $rows, 'done_at' ), 'every write done' );
+		$this->assertNull( $rows[0]->prior, 'a new draft has nothing before it' );
+		$this->assertSame( 'From the app', get_post_field( 'post_title', (int) $rows[1]->prior ), 'an edit keeps the revision before it, which its undo restores' );
+		$terms = json_decode( (string) $rows[3]->prior, true );
+		$this->assertSame( array( 'before', 'after' ), array_keys( $terms ), 'a terms row keeps what was there and what the AI set, for its undo' );
+		$this->assertSame( array( 'category', 'post_tag' ), array_keys( $terms['before'] ) );
+		$this->assertSame( array(), $terms['before']['post_tag'], 'no tags before' );
+		$this->assertSame( array( get_term_by( 'name', 'one', 'post_tag' )->term_id ), $terms['after']['post_tag'], 'the tag the AI set' );
+	}
+
+	/** The app chooses its own name, so the list escapes it (the lead on #347). */
+	public function test_the_list_escapes_the_apps_own_name(): void {
+		$g = $this->grant( $this->author, null, 'Example App', 'author' );
+		wp_set_current_user( $this->author );
+		self::sign_in( $g, '<i>Sly</i> App' );
+		$id = (int) self::ability( Write::CREATE_NAME, array( 'title' => 'Plain', 'markdown' => 'x' ) )['id'];
+		self::sign_in( null );
+		$this->assertSame( '<i>Sly</i> App', self::writes()[0]->client_name, 'recorded as the app gave it' );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertStringContainsString( '<td data-label="Post">Plain<span class="aiwm-muted">&lt;i&gt;Sly&lt;/i&gt; App, as ' . esc_html( get_userdata( $this->author )->display_name ) . '</span>', $more );
+		$this->assertStringNotContainsString( '<i>Sly</i>', $more );
+		$this->assertGreaterThan( 0, $id );
+	}
+
+	public function test_a_refused_write_and_an_in_process_one_leave_no_record(): void {
+		$g    = $this->grant( $this->author, null, 'Example App', 'author' );
+		$mine = $this->draft( $this->author );
+		$live = $this->draft( $this->author, array( 'post_status' => 'publish' ) );
+		$this->as_connection( $this->author, $g );
+		$theirs = $this->draft( $this->other );
+		$this->assertWPError( self::ability( Write::UPDATE_NAME, array( 'post_id' => $theirs, 'title' => 'Not mine' ) ), 'another author\'s draft' );
+		$this->assertWPError( self::ability( Write::UPDATE_NAME, array( 'post_id' => $live, 'title' => 'Live' ) ), 'a live post' );
+		$this->assertSame( array(), array_merge( wp_get_post_revisions( $theirs ), wp_get_post_revisions( $live ) ), 'a refused edit saves no revision (Fable)' );
+		$this->assertWPError( self::ability( Terms::NAME, array( 'post_id' => $live, 'tags' => array( 'x' ) ) ) );
+		$this->assertWPError( self::ability( Write::CREATE_NAME, array( 'title' => '', 'markdown' => 'x' ) ), 'an empty title' );
+		$this->assertSame( array(), self::writes(), 'a refused write leaves no row' );
+		self::sign_in( null );
+		$this->assertNotWPError( Write::update( array( 'post_id' => $mine, 'title' => 'In-process' ) ) );
+		$this->assertSame( array(), self::writes(), 'no connection, no app to record' );
+	}
+
+	public function test_a_record_that_cannot_be_written_refuses_the_write(): void {
+		global $wpdb;
+		$g = $this->grant( $this->author, null, 'Example App', 'author' );
+		$this->as_connection( $this->author, $g );
+		$block = static fn( $q ) => str_starts_with( $q, 'INSERT INTO' ) && str_contains( $q, 'aiwm_writes' ) ? 'SELECT nothing FROM nowhere' : $q;
+		add_filter( 'query', $block );
+		$quiet = $wpdb->suppress_errors( true );
+		$r     = self::ability( Write::CREATE_NAME, array( 'title' => 'Unrecorded', 'markdown' => 'x' ) );
+		$wpdb->suppress_errors( $quiet );
+		remove_filter( 'query', $block );
+		$this->assertSame( 'record_failed', $r->get_error_code() );
+		$this->assertSame( 'Nothing was changed: this could not be recorded on the site.', $r->get_error_message(), 'publishing\'s own words' );
+		$this->assertSame( array(), get_posts( array( 'title' => 'Unrecorded', 'post_status' => 'any' ) ), 'nothing was written' );
+	}
+
+	/** An image row names the draft it went to, with the file under it; one with no post says Media Library (the designer on #347). */
+	public function test_an_image_row_names_its_post_or_the_media_library(): void {
+		$g = $this->grant( $this->author, null, 'Example App', 'author' );
+		$this->as_connection( $this->author, $g );
+		$draft = $this->draft( $this->author, array( 'post_title' => 'The draft it went to' ) );
+		$png   = base64_encode( (string) file_get_contents( __DIR__ . '/../fixtures/pixel.png' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$in    = self::ability( Media::NAME, array( 'data_base64' => $png, 'filename' => 'pixel.png', 'post_id' => $draft ) );
+		$alone = self::ability( Media::NAME, array( 'data_base64' => $png, 'filename' => 'lonely.png' ) );
+		$this->assertNotWPError( $in );
+		$this->assertNotWPError( $alone );
+		self::sign_in( null );
+		$more = $this->page_as( $this->author, 'more' );
+		$by   = 'Example App, as ' . esc_html( get_userdata( $this->author )->display_name );
+		$this->assertStringContainsString( '<td data-label="Post">The draft it went to<span class="aiwm-muted">' . esc_html( get_the_title( $in['id'] ) ) . ' · ' . $by . '</span></td><td data-label="What">Added an image</td>', $more, 'the post first, the file under it' );
+		$this->assertStringContainsString( '<td data-label="Post">' . esc_html( get_the_title( $alone['id'] ) ) . '<span class="aiwm-muted">Media Library · ' . $by . '</span></td><td data-label="What">Added an image</td>', $more, 'no post: the file, in the Media Library' );
+		$this->assertSame( array( (string) $in['id'], (string) $alone['id'] ), array_column( self::writes(), 'post_id' ), 'the record keeps each image\'s own id, for its undo' );
+	}
+
+	public function test_more_lists_the_viewers_own_changes_escaped_and_the_purge_drops_old_ones(): void {
+		global $wpdb;
+		$g = $this->grant( $this->author, null, 'Example App', 'author' );
+		$this->as_connection( $this->author, $g );
+		$id = (int) self::ability( Write::CREATE_NAME, array( 'title' => 'Plain', 'markdown' => 'x' ) )['id'];
+		self::sign_in( null );
+		$wpdb->update( $wpdb->posts, array( 'post_title' => 'A <b>bold</b> title' ), array( 'ID' => $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- past kses, as a title from anywhere could be.
+		clean_post_cache( $id );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertStringContainsString( '<details id="aiwm-writes"><summary>What AI apps changed</summary><h2 id="aiwm-writes-h">Changes by AI apps (1)</h2>', $more );
+		$this->assertStringContainsString( '<td data-label="Post">' . esc_html( get_the_title( $id ) ) . '<span class="aiwm-muted">Example App, as ' . esc_html( get_userdata( $this->author )->display_name ) . '</span></td><td data-label="What">Made a draft</td>', $more );
+		$this->assertStringNotContainsString( '<b>bold</b>', $more );
+		$this->assertStringContainsString( 'Nothing an AI app changed is listed yet.', $this->page_as( $this->other, 'more' ), 'only the viewer\'s own' );
+		$this->assertStringContainsString( 'Changes by AI apps (1)', $this->page_as( $this->admin, 'more' ), 'an administrator sees every row' );
+		$_GET['all'] = 'writes';
+		$this->assertStringContainsString( '<details id="aiwm-writes" open>', $this->page_as( $this->author, 'more' ), 'Show all opens its fold' );
+		unset( $_GET['all'] );
+		$wpdb->update( $wpdb->prefix . 'aiwm_writes', array( 'created_at' => gmdate( 'Y-m-d H:i:s', time() - 31 * DAY_IN_SECONDS ) ), array( 'post_id' => $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		Writes::purge();
+		$this->assertSame( array(), self::writes(), 'gone after 30 days' );
+	}
+
+	/** The four AI changes made in one go: a new draft, an edit to an existing one, a lone image and a tag; their rows. */
+	private function four_changes(): array {
+		$g = $this->grant( $this->author, null, 'Example App', 'author' );
+		$this->as_connection( $this->author, $g );
+		$made = (int) self::ability( Write::CREATE_NAME, array( 'title' => 'Made by the app', 'markdown' => 'x' ) )['id'];
+		$old  = $this->draft( $this->author, array( 'post_title' => 'Before' ) );
+		$this->assertNotWPError( self::ability( Write::UPDATE_NAME, array( 'post_id' => $old, 'title' => 'After' ) ) );
+		$img = (int) self::ability( Media::NAME, array( 'data_base64' => base64_encode( (string) file_get_contents( __DIR__ . '/../fixtures/pixel.png' ) ), 'filename' => 'pixel.png' ) )['id']; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		self::factory()->term->create( array( 'taxonomy' => 'post_tag', 'name' => 'one' ) );
+		$this->assertNotWPError( self::ability( Terms::NAME, array( 'post_id' => $old, 'tags' => array( 'one' ) ) ) );
+		self::sign_in( null );
+		$rows = self::writes();
+		$this->assertSame( array( 'create', 'edit', 'image', 'terms' ), array_column( $rows, 'action' ) );
+		$this->assertSame( 'Before', get_post_field( 'post_title', (int) $rows[1]->prior ), 'the revision before the edit, kept though WordPress keeps none of a first state' );
+		return array( $made, $old, $img, array_map( static fn( $r ) => (int) $r->id, $rows ) );
+	}
+
+	/** Moves a post's last save past its row's done time: someone changed it since. */
+	private static function saved_since( int $post ): void {
+		global $wpdb;
+		$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => gmdate( 'Y-m-d H:i:s', time() + HOUR_IN_SECONDS ) ), array( 'ID' => $post ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		clean_post_cache( $post );
+	}
+
+	public function test_each_ai_change_undoes_once_and_records_its_undo(): void {
+		list( $made, $old, $img, $rows ) = $this->four_changes();
+		$file = get_the_title( $img );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertSame( 4, substr_count( $more, 'value="aiwm_write_undo"' ), 'each row offers Undo' );
+		$list = substr( $more, (int) strpos( $more, 'id="aiwm-writes-list"' ), (int) strpos( $more, '</table>', (int) strpos( $more, 'id="aiwm-writes-list"' ) ) - (int) strpos( $more, 'id="aiwm-writes-list"' ) );
+		$this->assertStringContainsString( '<span class="aiwm-ask-text">This deletes ' . esc_html( $file ) . ' from the Media Library for good.</span>', $list, 'asked before an image is deleted' );
+		$this->assertStringContainsString( '<span class="aiwm-ask-text">This moves Made by the app to the trash.</span>', $list );
+		$this->assertSame( 2, substr_count( $list, 'aiwm-ask-text' ), 'an edit and terms go back without asking' );
+		$this->assertSame( $file, self::writes()[2]->prior, 'an image row keeps its name' );
+		foreach ( $rows as $row ) {
+			$this->assertTrue( Writes::undo( $row, $this->author ) );
+		}
+		$this->assertSame( 'trash', get_post_status( $made ), 'the new draft to the trash, never deleted' );
+		$this->assertSame( 'Before', get_the_title( $old ), 'the edit back to the revision before it' );
+		$this->assertNull( get_post( $img ), 'the unused image deleted' );
+		$this->assertSame( array(), wp_get_object_terms( $old, 'post_tag', array( 'fields' => 'ids' ) ), 'the tags back to none' );
+		$all = self::writes();
+		$this->assertSame( array( 'undo', 'undo', 'undo', 'undo' ), array_column( array_slice( $all, 4 ), 'action' ), 'each undo is its own row' );
+		$this->assertSame( array_map( 'strval', $rows ), array_column( array_slice( $all, 4 ), 'prior' ), 'naming the row it undid' );
+		$this->assertSame( array( (string) $this->author ), array_values( array_unique( array_column( array_slice( $all, 4 ), 'user_id' ) ) ), 'and the person who undid it' );
+		$this->assertNotContains( null, array_column( array_slice( $all, 0, 4 ), 'undone_at' ) );
+		$this->assertSame( 'aiwm_changed', Writes::undo( $rows[0], $this->author )->get_error_code(), 'once only' );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertSame( 4, substr_count( $more, '<td data-label="">Undone</td>' ) );
+		$this->assertStringContainsString( '<td data-label="What">Undid an AI change</td>', $more );
+		$by = esc_html( get_userdata( $this->author )->display_name );
+		$this->assertStringContainsString( '<span class="aiwm-muted">Undone by ' . $by . '</span>', $more, 'an undo row names who undid it' );
+		$this->assertStringContainsString( '<td data-label="Post">' . esc_html( $file ) . '<span class="aiwm-muted">Example App, as ' . $by . '</span></td><td data-label="What">Added an image</td>', $more, 'a deleted image keeps its name on its row' );
+		$this->assertStringContainsString( '<td data-label="Post">' . esc_html( $file ) . '<span class="aiwm-muted">Undone by ' . $by . '</span></td><td data-label="What">Undid an AI change</td>', $more, 'and on its undo row' );
+		$this->assertStringNotContainsString( 'value="aiwm_write_undo"', $more );
+	}
+
+	public function test_an_undo_refuses_a_change_made_since_and_an_image_in_use(): void {
+		list( $made, $old, $img, $rows ) = $this->four_changes();
+		self::saved_since( $made );
+		self::saved_since( $old );
+		wp_set_object_terms( $old, 'two', 'post_tag' ); // A person's tag since.
+		set_post_thumbnail( $made, $img );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertSame( 3, substr_count( $more, '<td data-label="">Changed since</td>' ) );
+		$this->assertStringContainsString( '<td data-label="">In use</td>', $more );
+		$this->assertStringNotContainsString( 'value="aiwm_write_undo"', $more, 'no Undo that can only fail' );
+		foreach ( $rows as $row ) {
+			$this->assertSame( 'aiwm_changed', Writes::undo( $row, $this->author )->get_error_code() );
+		}
+		$this->assertSame( 'This image is in use on a post; remove it there first.', Writes::undo( $rows[2], $this->author )->get_error_message() );
+		$this->assertSame( array( 'draft', 'After' ), array( get_post_status( $made ), get_the_title( $old ) ), 'nothing changed' );
+		$this->assertNotNull( get_post( $img ) );
+		$this->assertCount( 4, self::writes(), 'a refused undo leaves no row' );
+		delete_post_thumbnail( $made );
+		wp_update_post( array( 'ID' => $old, 'post_content' => '<img src="' . wp_get_attachment_image_url( $img, 'thumbnail' ) . '">' ) );
+		$this->assertSame( 'in-use', Writes::state( self::writes()[2] ), 'in a post\'s content, at any size' );
+		wp_update_post( array( 'ID' => $old, 'post_content' => 'No image.' ) );
+		$this->assertTrue( Writes::undo( $rows[2], $this->author ), 'unused again' );
+	}
+
+	/** An edit's undo restores the saved version before it, never an autosave newer than that (Fable). */
+	public function test_an_edits_undo_never_restores_an_autosave(): void {
+		$g   = $this->grant( $this->author, null, 'Example App', 'author' );
+		$old = $this->draft( $this->author, array( 'post_title' => 'Saved' ) );
+		wp_save_post_revision( $old ); // Its saved version has a revision already.
+		_wp_put_post_revision( array_merge( get_post( $old, ARRAY_A ), array( 'post_title' => 'Typed, never saved' ) ), true ); // Then an autosave.
+		$this->as_connection( $this->author, $g );
+		$this->assertNotWPError( self::ability( Write::UPDATE_NAME, array( 'post_id' => $old, 'title' => 'By the app' ) ) );
+		self::sign_in( null );
+		$row = self::writes()[0];
+		$this->assertFalse( wp_is_post_autosave( (int) $row->prior ), 'the prior is never the autosave' );
+		$this->assertTrue( Writes::undo( (int) $row->id, $this->author ) );
+		$this->assertSame( 'Saved', get_the_title( $old ) );
+	}
+
+	/** With revisions pruned to one, the edit's own save deletes the one before it, so no Undo is offered (Fable). */
+	public function test_an_edit_whose_revision_is_gone_offers_no_undo(): void {
+		add_filter( 'wp_revisions_to_keep', static fn() => 1 );
+		$g   = $this->grant( $this->author, null, 'Example App', 'author' );
+		$old = $this->draft( $this->author, array( 'post_title' => 'Before' ) );
+		$this->as_connection( $this->author, $g );
+		$this->assertNotWPError( self::ability( Write::UPDATE_NAME, array( 'post_id' => $old, 'title' => 'After' ) ) );
+		self::sign_in( null );
+		$row = self::writes()[0];
+		$this->assertNull( get_post( (int) $row->prior ), 'pruned' );
+		$this->assertSame( '', Writes::state( $row ) );
+		$this->assertStringNotContainsString( 'value="aiwm_write_undo"', $this->page_as( $this->author, 'more' ) );
+		$this->assertWPError( Writes::undo( (int) $row->id, $this->author ) );
+		$this->assertSame( 'After', get_the_title( $old ) );
+	}
+
+	/** "In use" sees any size's file, a gallery, a custom field and the site icon, and says in use when it can't tell (Fable). */
+	public function test_in_use_sees_every_size_gallery_meta_and_option_and_fails_closed(): void {
+		list( , , $img, $rows ) = $this->four_changes();
+		$meta = wp_get_attachment_metadata( $img );
+		$dir  = dirname( $meta['file'] );
+		wp_update_attachment_metadata( $img, array_merge( $meta, array( 'file' => $dir . '/pixel-scaled.png', 'original_image' => 'pixel.png', 'sizes' => array( 'large' => array( 'file' => 'pixel-1024x683.png' ) ) ) ) );
+		$page  = $this->draft( $this->other );
+		$state = fn() => Writes::state( self::writes()[2] );
+		$this->assertSame( 'undo', $state(), 'nothing uses it yet' );
+		$uses = array(
+			'a scaled size in content' => array( 'post_content', '<img src="/wp-content/uploads/' . $dir . '/pixel-1024x683.png">' ),
+			'a gallery shortcode'      => array( 'post_content', '[gallery ids="7,' . $img . ',9"]' ),
+			'a gallery block'          => array( 'post_content', '<!-- wp:gallery {"ids":[' . $img . ']} /-->' ),
+		);
+		foreach ( $uses as $why => $use ) {
+			wp_update_post( array( 'ID' => $page, $use[0] => $use[1] ) );
+			$this->assertSame( 'in-use', $state(), $why );
+			wp_update_post( array( 'ID' => $page, 'post_content' => 'Nothing here.' ) );
+		}
+		$this->assertSame( 'undo', $state() );
+		update_post_meta( $page, 'hero_image', (string) $img );
+		$this->assertSame( 'in-use', $state(), 'a custom field' );
+		delete_post_meta( $page, 'hero_image' );
+		update_option( 'site_icon', $img );
+		$this->assertSame( 'in-use', $state(), 'the site icon' );
+		delete_option( 'site_icon' );
+		update_option( 'site_logo', $img );
+		$this->assertSame( 'in-use', $state(), 'a block theme\'s site logo (Fable)' );
+		delete_option( 'site_logo' );
+		delete_post_meta( $img, '_wp_attachment_metadata' );
+		$this->assertSame( 'in-use', $state(), 'no metadata: it cannot tell, so in use' );
+		$this->assertWPError( Writes::undo( $rows[2], $this->author ) );
+		$this->assertNotNull( get_post( $img ) );
+	}
+
+	public function test_a_write_undo_needs_its_nonce_and_its_own_person_or_an_administrator(): void {
+		list( $made, , , $rows ) = $this->four_changes();
+		$this->assertSame( 'aiwm_changed', Writes::undo( $rows[0], $this->other )->get_error_code(), 'another author does not see it' );
+		get_userdata( $this->author )->set_role( 'subscriber' ); // Its own person, who has since lost delete_post (Fable).
+		$this->assertSame( 'aiwm_changed', Writes::undo( $rows[0], $this->author )->get_error_code(), 'no longer able to delete it' );
+		$this->assertSame( 'draft', get_post_status( $made ) );
+		get_userdata( $this->author )->set_role( 'author' );
+		$this->assertStringContainsString( 'Nothing an AI app changed is listed yet.', $this->page_as( $this->other, 'more' ) );
+		try {
+			$this->post_as( $this->author, 'handle_write_undo', array( 'grant_id' => $rows[0] ) );
+			$this->fail( 'Expected a refusal.' );
+		} catch ( WPDieException $e ) {
+			$this->assertSame( 'draft', get_post_status( $made ) );
+		}
+		$back = $this->post_as( $this->admin, 'handle_write_undo', array( 'grant_id' => $rows[0] ), 'aiwm_write_undo_' . $rows[0] );
+		$this->assertStringContainsString( 'aiwm_done=undone', $back );
+		$this->assertStringContainsString( 'all=writes', $back, 'back on the list, shown in full' );
+		$this->assertStringEndsWith( '#aiwm-writes-list', $back, 'at the row now Undone' );
+		$this->assertSame( 'trash', get_post_status( $made ), 'an administrator may undo anyone\'s' );
+		$all = self::writes();
+		$this->assertSame( (string) $this->admin, end( $all )->user_id, 'its undo row names who undid it' );
 	}
 
 	// The record and undo.
@@ -805,7 +1117,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->set_role_as( $this->author, $g, 'author' );
 		$this->assertSame( 'author', self::role_of( $g ) );
 		$this->assertNull( self::publish_on( $g ), 'a raise is not Let it publish' );
-		$this->assertNotContains( Publish::PUBLISH_NAME, Tokens::validate_access( $token, false )->abilities );
+		$this->assertContains( Publish::PUBLISH_NAME, Tokens::validate_access( $token, false )->abilities, 'listed, refused at call time (#352)' );
 		$this->assertStringContainsString( 'aiwm_done=publishing_opened', $this->let_it_publish_as( $this->author, $g ) );
 		$this->assertContains( Publish::PUBLISH_NAME, Tokens::validate_access( $token, false )->abilities );
 		$this->set_role_as( $this->author, $g, 'drafts' );

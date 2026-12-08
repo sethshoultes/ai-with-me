@@ -23,8 +23,25 @@ set -euo pipefail
 # connection, for the Tasks add-on; reviewed by Fable at 3d5b25cd, so not trimmed.
 # 7950 (+16), the lead's ruling: Budget raised 7934 to 7950 for #331 (Team only for a Memory grant, tasks words for a
 # Tasks-only grant).
-CORE_MAX=7950
-DEFAULTS_MAX=2434
+# 7987 (+37) core and 2492 (+58) defaults, the lead's ruling on #344 (essential 2's audit trail): the record of every
+# draft, edit, image and term change an AI app makes, its aiwm_writes table and its list on More (src/Admin/Menu.php),
+# recorded by src/Abilities/Writes.php; each raised by the measured overrun only, inside the lead's +60 cap.
+# 2500 (+8) defaults, the lead's ruling for #344 step 2 (counted in its +100): a terms row keeps {before, after}, so
+# its undo can refuse as "Changed since" when the terms no longer match what the AI set.
+# 7990 (+3) core, the lead's ruling for #344 step 2 (counted in its +100): an image row names the post it went to,
+# with its file (or Media Library) under it (the designer on #347).
+# 8006 (+16) core and 2557 (+57) defaults, the lead's ruling for #344 step 2 (+84 of its +100 with the +11 above): the
+# undo of each AI change (Writes::undo, its state and in-use check, More's Undo column and its handler, and the revision
+# kept before an edit, as WordPress keeps none of a first state).
+# 8014 (+8) core and 2558 (+1) defaults, the lead's ruling for #344 step 2 (+93 of its +100): the designer on #351, an
+# Undo that deletes or trashes asks first, a deleted image keeps its name, "Undone by", and back to the list at its row.
+# 2562 (+4) defaults, the lead's ruling for #344 step 2 (+97 of its +100): Fable on #351, an edit's undo never an
+# autosave, Undo only while its revision is there, and "In use" over every size, meta, option and gallery, true when unsure.
+# 8037 (+23) core, the lead's ruling on #356 (essential 3): Edit and Forget on a person's own notes under Your notes,
+# through the note's own store. Measured +39, trimmed first by 16 in Menu.php (one store walk shared by the notes count and
+# list), so raised by the remainder only.
+CORE_MAX=8037
+DEFAULTS_MAX=2562
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 while [ "$#" -gt 0 ]; do
 	case "$1" in

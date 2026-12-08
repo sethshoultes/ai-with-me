@@ -62,8 +62,8 @@ final class Publish {
 	}
 
 	/**
-	 * Every check, in order, whoever called: the connection and its switch, the post, its type and status and the v1
-	 * reach, then publish_posts; capabilities again right before the write. Then the record and the write.
+	 * Every check, in order, whoever called: the connection, publish_posts and the switch, the post, its type and status
+	 * and the v1 reach; capabilities again right before the write. Then the record and the write.
 	 *
 	 * @param string[] $from The statuses this tool changes.
 	 */
@@ -83,22 +83,22 @@ final class Publish {
 		if ( 'post' !== $p->post_type || '' !== $p->post_password || ! in_array( $p->post_status, $from, true ) ) {
 			return self::refuse( $p, __( 'Only a draft or pending post can be published here, and only a live or scheduled one unpublished. Private and password-protected posts stay as they are.', 'ai-with-me' ) );
 		}
-		if ( ! current_user_can( 'publish_posts' ) ) {
-			return new WP_Error( 'cannot_publish', __( 'The person this app signs in as may not publish posts on this site.', 'ai-with-me' ), array( 'status' => 403 ) );
-		}
 		return self::write( $p, $change, $grant );
 	}
 
 	/** The live grant that signed this call in, with publishing switched on for it and the tool still approved. */
 	private static function grant( string $tool ): \stdClass|WP_Error {
 		global $wpdb;
-		$c        = Connection::current();
+		$c = Connection::current();
+		if ( null !== $c && ! current_user_can( 'publish_posts' ) ) { // Before the switch: a demoted person's row has no Let it publish (#352).
+			return new WP_Error( 'cannot_publish', __( 'The person this app signs in as may not publish posts on this site.', 'ai-with-me' ), array( 'status' => 403 ) );
+		}
 		$g        = null === $c || ! Features::is_on( 'publish' ) ? null : $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare( 'SELECT id, user_id, client_name, abilities FROM %i WHERE id = %d AND user_id = %d AND revoked_at IS NULL AND publish_on IS NOT NULL', self::table( 'grants' ), $c['grant_id'], get_current_user_id() )
 		);
 		$approved = null === $g ? null : json_decode( (string) $g->abilities, true );
 		if ( ! is_array( $approved ) || ! in_array( $tool, Features::served_names( $approved ), true ) ) {
-			return new WP_Error( 'publishing_off', __( 'Publishing is off for this app. The person it signs in as can set what it may do under AI With Me.', 'ai-with-me' ), array( 'status' => 403 ) );
+			return new WP_Error( 'publishing_off', __( 'Publishing is off for this app. The person it signs in as can press Let it publish on its row in WordPress, under AI With Me, Your AI apps.', 'ai-with-me' ), array( 'status' => 403 ) );
 		}
 		return (object) array(
 			'id'          => (int) $g->id,

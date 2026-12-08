@@ -9,6 +9,7 @@
  * @package AIWithMe
  */
 
+use AIWithMe\Abilities\Write;
 use AIWithMe\Admin\Connections;
 use AIWithMe\Connection;
 use AIWithMe\Features;
@@ -866,8 +867,14 @@ class McpServerTest extends WP_UnitTestCase {
 				)
 			);
 			$theirs = Tokens::issue_pair( $other, null )['access_token'];
-			$this->assertNotContains( 'ai-with-me-publish-post', $this->tool_names( $theirs ), $order );
-			$this->assertSame( -32602, $this->call( $theirs, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['error']['code'], $order );
+			$reply  = $this->call( $theirs, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body'];
+			// Drafts only is not served the tool; an Author with its switch closed is, and is refused at call time (#352).
+			if ( 'drafts' === $col( 'role', $other ) ) {
+				$this->assertSame( -32602, $reply['error']['code'], $order );
+			} else {
+				$this->assertTrue( $reply['result']['isError'], $order );
+				$this->assertStringContainsString( 'Publishing is off for this app.', implode( "\n", array_column( $reply['result']['content'], 'text' ) ), $order );
+			}
 			$this->assertSame( 'draft', get_post_status( $id ), "{$order}: the other client cannot publish" );
 			$mine = Tokens::issue_pair( $top, null )['access_token'];
 			$this->assertFalse( $this->call( $mine, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['result']['isError'], $order );
@@ -1116,25 +1123,46 @@ class McpServerTest extends WP_UnitTestCase {
 		$this->assertFalse( $seen()['manage_options'] );
 	}
 
-	public function test_a_migrated_connection_with_publishing_off_cannot_publish_until_its_person_lets_it(): void {
+	/**
+	 * #352: an app keeps the tool list it got for its whole session, so the publish tools are listed while the switch is
+	 * off and the switch is read at call time. Off, the call is refused in plain words; Let it publish works on the
+	 * very next call, and Stop publishing stops the very next one, all on one token and one tool list.
+	 */
+	public function test_publishing_is_listed_while_off_and_the_switch_holds_both_ways_in_the_same_session(): void {
 		global $wpdb;
 		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
-		$id    = self::factory()->post->create( array( 'post_status' => 'draft', 'post_author' => $admin ) );
+		$first = self::factory()->post->create( array( 'post_status' => 'draft', 'post_author' => $admin ) );
+		$next  = self::factory()->post->create( array( 'post_status' => 'draft', 'post_author' => $admin ) );
 		$token = $this->token( null, $admin, 'administrator' );
 		$grant = $this->grant_id( $token );
 		// What the upgrade leaves for a connection whose switch was off: administrator, the gate still closed.
 		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}aiwm_grants SET publish_on = NULL WHERE id = %d", $grant ) ); // phpcs:ignore WordPress.DB
-		$this->assertNotContains( 'ai-with-me-publish-post', $this->tool_names( $token ) );
-		$this->assertSame( -32602, $this->call( $token, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['error']['code'] );
-		$this->assertSame( 'draft', get_post_status( $id ) );
+		$listed = $this->tool_names( $token ); // The one list the app keeps for the session.
+		$this->assertContains( 'ai-with-me-publish-post', $listed );
+		$this->assertContains( 'ai-with-me-unpublish-post', $listed );
+		$refused = function ( int $id ) use ( $token ): void {
+			$result = $this->call( $token, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['result'];
+			$this->assertTrue( $result['isError'] );
+			$this->assertStringContainsString( 'Publishing is off for this app. The person it signs in as can press Let it publish on its row in WordPress, under AI With Me, Your AI apps.', implode( "\n", array_column( $result['content'], 'text' ) ) );
+			$this->assertSame( 'draft', get_post_status( $id ) );
+		};
+		$refused( $first );
 
-		// Re-saving a publishing role does not open it; "Let it publish", the person's recorded act, does.
+		// Re-saving a publishing role does not open it; "Let it publish", the person's recorded act, does, at once.
 		$this->assertTrue( \AIWithMe\Admin\Connections::set_role( $grant, $admin, 'editor' ) );
-		$this->assertNotContains( 'ai-with-me-publish-post', $this->tool_names( $token ) );
+		$refused( $first );
 		$this->assertTrue( \AIWithMe\Admin\Connections::open_publishing( $grant, $admin ) );
-		$this->assertContains( 'ai-with-me-publish-post', $this->tool_names( $token ) );
-		$this->assertFalse( $this->call( $token, 'ai-with-me-publish-post', array( 'post_id' => $id ) )['body']['result']['isError'] );
-		$this->assertSame( 'publish', get_post_status( $id ) );
+		$this->assertSame( $listed, $this->tool_names( $token ), 'the list never changes, so there is nothing to reconnect for' );
+		$this->assertFalse( $this->call( $token, 'ai-with-me-publish-post', array( 'post_id' => $first ) )['body']['result']['isError'] );
+		$this->assertSame( 'publish', get_post_status( $first ) );
+
+		// Stop publishing stops the very next call on the same token, unpublish as well as publish.
+		$this->assertTrue( \AIWithMe\Admin\Connections::close_publishing( $grant, $admin ) );
+		$refused( $next );
+		$result = $this->call( $token, 'ai-with-me-unpublish-post', array( 'post_id' => $first ) )['body']['result'];
+		$this->assertTrue( $result['isError'] );
+		$this->assertStringContainsString( 'Publishing is off for this app.', implode( "\n", array_column( $result['content'], 'text' ) ) );
+		$this->assertSame( 'publish', get_post_status( $first ) );
 	}
 
 	public function test_drafts_never_publishes_even_where_contributors_were_given_publish_caps(): void {
@@ -1193,5 +1221,24 @@ class McpServerTest extends WP_UnitTestCase {
 		foreach ( array( $this->rpc( null, 'tools/list' ), $this->rpc( $this->token(), 'tools/list' ) ) as $reply ) {
 			$this->assertStringContainsString( 'no-store', $reply['headers']['Cache-Control'] );
 		}
+	}
+
+	/**
+	 * #344 through a real connection, not a test's stand-in: a write over the MCP route is recorded with its app and
+	 * person, the answered request ends its connection, and the same person's own call after it records nothing.
+	 */
+	public function test_a_write_over_a_connection_is_recorded_and_its_connection_ends_with_the_request(): void {
+		global $wpdb;
+		$table = $wpdb->prefix . 'aiwm_writes';
+		$reply = $this->call( $this->token(), self::tool( Write::CREATE_NAME ), array( 'title' => 'Over MCP', 'markdown' => 'x' ) );
+		$this->assertSame( 200, $reply['status'], (string) wp_json_encode( $reply['body'] ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT action, client_name, user_id, done_at FROM %i', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->assertCount( 1, $rows, (string) wp_json_encode( $reply['body'] ) );
+		$this->assertSame( array( 'create', 'Example App', (string) $this->editor ), array( $rows[0]->action, $rows[0]->client_name, $rows[0]->user_id ) );
+		$this->assertNotNull( $rows[0]->done_at, 'done, with its post' );
+		$this->assertNull( Connection::current(), 'the answered request ended its connection' );
+		wp_set_current_user( $this->editor ); // As a wp-admin screen runs it: signed in, no token.
+		$this->assertNotWPError( wp_get_ability( Write::CREATE_NAME )->execute( array( 'title' => 'On the site', 'markdown' => 'x' ) ) );
+		$this->assertSame( '1', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $table ) ), 'no connection, no row' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 }

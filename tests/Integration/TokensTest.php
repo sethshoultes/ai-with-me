@@ -1318,9 +1318,11 @@ class TokensTest extends WP_UnitTestCase {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$stored = $wpdb->get_var( $wpdb->prepare( "SELECT abilities FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $this->grant_of( $p ) ) );
 		$this->assertSame( $approved, json_decode( $stored, true ) );
-		// The code's May do (administrator) may publish, but the gate starts closed (#288): publishing is served once it opens.
+		// The code's May do (administrator) may publish. The gate starts closed (#288), yet the publish tools are served
+		// from the start and refused at call time (#352), so opening the gate leaves the list as it was.
 		$all = array_column( $approved, 'name' );
-		$this->assertEqualSets( array_diff( $all, Features::publish_tools() ), Tokens::validate_access( $p['access_token'] )->abilities );
+		$this->assertEqualSets( $all, Tokens::validate_access( $p['access_token'] )->abilities );
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( "SELECT publish_on FROM {$wpdb->prefix}aiwm_grants WHERE id = %d", $this->grant_of( $p ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'publish_on' => gmdate( 'Y-m-d H:i:s' ) ), array( 'id' => $this->grant_of( $p ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$this->assertEqualSets( $all, Tokens::validate_access( $p['access_token'] )->abilities );
 	}

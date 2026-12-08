@@ -23,11 +23,11 @@ final class Health {
 	/** The line in WordPress's own Apache rules that passes the header on. */
 	public const HTACCESS_LINE = 'RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]';
 
-	/** CloudPanel's default vhost block: an unanchored regex, so nginx itself answers every /.well-known/ path. */
-	private const CLOUDPANEL_BLOCK = 'location ~ /.well-known { auth_basic off; allow all; }';
-
-	/** Its replacement: only the ACME challenge path is caught, and the rest reach WordPress. */
-	private const CLOUDPANEL_FIX = 'location ^~ /.well-known/acme-challenge/ { auth_basic off; allow all; }';
+	/** CloudPanel's default vhost line (an unanchored regex: nginx answers every /.well-known/ path), and its replacement (only ACME's). */
+	private const CLOUDPANEL_LINE = 'location ~ /.well-known {';
+	private const CLOUDPANEL_FIX  = 'location ^~ /.well-known/acme-challenge/ {';
+	/** How long Your AI apps keeps the discovery check, in minutes; its notice says the same number. */
+	private const RECHECK_MINUTES = 10;
 
 	public static function register(): void {
 		add_filter( 'site_status_tests', array( self::class, 'tests' ) );
@@ -115,20 +115,20 @@ final class Health {
 		if ( null !== $error ) {
 			return self::unchecked( $id, $error );
 		}
+		// CloudPanel gives every site /home/<site user>/htdocs/<domain>/; the filter lets a test or an unusual install say so.
+		// The general advice always shows, so a look-alike layout that isn't CloudPanel still has a way to fix it.
+		$fix = esc_html__( 'Choose a permalink structure other than Plain in Settings, Permalinks, or ask your host to let requests to /.well-known/ reach WordPress.', 'ai-with-me' )
+			/* translators: 1: the line in CloudPanel's vhost, 2: the line to put in its place. */
+			. ( apply_filters( 'aiwm_host_is_cloudpanel', 1 === preg_match( '#^/home/[^/]+/htdocs/[^/]+/#', ABSPATH ) ) ? '</p><p>' . sprintf( esc_html__( 'This looks like a CloudPanel site, and CloudPanel\'s standard setup stops AI apps before they reach WordPress. To fix it there: in CloudPanel, click Sites, open this site, then click the tab labelled Vhost. Find the line that starts with %1$s. Change only that start to %2$s, and leave the rest of the block as it is. CloudPanel applies it when you save.', 'ai-with-me' ), '<code>' . esc_html( self::CLOUDPANEL_LINE ) . '</code>', '<code>' . esc_html( self::CLOUDPANEL_FIX ) . '</code>' ) : '' );
 		return self::result(
 			$id,
 			'critical',
 			__( 'AI apps cannot find how to sign in', 'ai-with-me' ),
 			sprintf(
 				/* translators: %s: the discovery address. */
-				esc_html__( 'AI apps look for this site\'s sign-in details at %s, and it did not answer with them. Choose a permalink structure other than Plain in Settings, Permalinks, or let requests to /.well-known/ reach WordPress in your web server\'s settings. The same setting lets AI apps find this site from its address alone, at /.well-known/ai-catalog.json.', 'ai-with-me' ),
+				esc_html__( 'AI apps look for this site\'s sign-in details at %s, and it did not answer with them.', 'ai-with-me' ),
 				'<code>' . esc_html( $url ) . '</code>'
-			) . ' ' . sprintf(
-				/* translators: 1: CloudPanel's default nginx block, 2: the block to replace it with. */
-				esc_html__( 'On CloudPanel, the default nginx site has %1$s, which catches every /.well-known/ address. Replace it with %2$s, then run nginx -t and reload nginx.', 'ai-with-me' ),
-				'<code>' . esc_html( self::CLOUDPANEL_BLOCK ) . '</code>',
-				'<code>' . esc_html( self::CLOUDPANEL_FIX ) . '</code>'
-			)
+			) . '</p><p>' . $fix . '</p><p>' . /* translators: %d: how many minutes the check is kept. */ sprintf( esc_html__( 'The same change lets AI apps find this site from its address alone, at /.well-known/ai-catalog.json. AI With Me checks again every %d minutes, so this message can stay for a few minutes after you save. Reload this page to check.', 'ai-with-me' ), self::RECHECK_MINUTES )
 		);
 	}
 
@@ -137,7 +137,7 @@ final class Health {
 		$r = get_transient( 'aiwm_discovery' );
 		if ( ! is_array( $r ) ) {
 			$r = self::discovery();
-			set_transient( 'aiwm_discovery', $r, 10 * MINUTE_IN_SECONDS );
+			set_transient( 'aiwm_discovery', $r, self::RECHECK_MINUTES * MINUTE_IN_SECONDS );
 		}
 		return 'critical' !== $r['status'] ? '' : '<div class="notice notice-error inline"><p><strong>' . esc_html( $r['label'] ) . '.</strong> ' . esc_html__( 'Connecting an app will wait until this is fixed.', 'ai-with-me' ) . '</p><details><summary>' . esc_html__( 'How to fix it', 'ai-with-me' ) . '</summary>' . $r['description'] . '</details></div>';
 	}

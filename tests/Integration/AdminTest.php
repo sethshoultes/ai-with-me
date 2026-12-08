@@ -817,6 +817,59 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<h2 id="aiwm-notes-h">Your notes</h2>', $page, 'the notes list, whatever store, on the same tab (#176)' );
 	}
 
+	/** #356: a person edits and forgets their own note under Your notes, through its own store; nobody else's, and never without the nonce. */
+	public function test_a_person_edits_and_forgets_their_own_note_and_no_one_elses(): void {
+		$this->grant( $this->author );
+		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'store' => array( 'topics' => 'list', 'source' => 'string' ) ) ) ), implode( ' ', $this->new_problems() ) );
+		$this->switch_feature( 'notes', true );
+		$store  = Stores::for( 'notes' );
+		$mine   = wp_generate_uuid4();
+		$theirs = wp_generate_uuid4();
+		$this->assertTrue( $store->put( new AIWithMe\Store\Record( $mine, $this->author, array( 'topics' => array( 'garden' ), 'source' => 'Claude Code' ), 'first <b>text</b>', '2026-01-02 10:00:00', '2026-01-02 10:00:00' ) ) );
+		$this->assertTrue( $store->put( new AIWithMe\Store\Record( $theirs, $this->other, array( 'topics' => array() ), 'their note', '2026-01-02 10:00:00', '2026-01-02 10:00:00' ) ) );
+		$page = $this->menu_page( $this->author, 'memory' );
+		$this->assertStringContainsString( '<input type="hidden" name="note" value="' . $mine . '">', $page, 'Edit and Forget on the person\'s own row' );
+		$this->assertStringContainsString( '<summary>Read it all</summary><p class="aiwm-note-text">first &lt;b&gt;text&lt;/b&gt;</p></details><div class="aiwm-acts"><details class="aiwm-ask"><summary class="button">Edit</summary>', $page, 'Read it all only reads; Edit is its own button (the designer)' );
+		$this->assertStringContainsString( '>first &lt;b&gt;text&lt;/b&gt;</textarea>', $page, 'the text to edit, escaped' );
+		$this->assertStringContainsString( '<summary class="button">Forget</summary><span class="aiwm-ask-text">Every app stops seeing this note. It cannot be undone.</span>', $page, 'Forget, a button beside Edit, asks first' );
+		$this->assertStringContainsString( '<td data-label="Saved by">Claude Code, no longer connected</td>', $page, 'the app that wrote it, until the person edits it' );
+		$css = (string) file_get_contents( dirname( AIWM_FILE ) . '/assets/admin.css' );
+		$this->assertStringContainsString( '.aiwm .aiwm-table details.aiwm-ask[open]:has(textarea) { max-width: none; }', $css, 'Edit takes the cell\'s width, not a confirm\'s 15rem (the designer)' );
+		$this->assertStringContainsString( '.aiwm .aiwm-acts details.aiwm-ask[open]:has(textarea) { flex: 1 0 100%; }', $css, 'the whole cell in its flex row too, at 1280 as at 390' );
+		$this->assertStringNotContainsString( $theirs, $page );
+
+		$refused = function ( int $user, array $post, ?string $nonce ) use ( $store, $theirs ): void {
+			try {
+				$this->post_as( $user, 'handle_note', $post, $nonce );
+				$this->fail( 'Expected a refusal.' );
+			} catch ( WPDieException $e ) {
+				$this->assertSame( 'their note', $store->get( $theirs )->body, 'their note unchanged' );
+			}
+		};
+		$refused( $this->author, array( 'note' => $theirs, 'text' => 'not mine' ), 'aiwm_note_' . $theirs );
+		$refused( $this->author, array( 'note' => $theirs ), 'aiwm_note_' . $theirs );
+		$refused( $this->admin, array( 'note' => $theirs, 'text' => 'an administrator\'s edit' ), 'aiwm_note_' . $theirs );
+		$refused( $this->author, array( 'note' => $mine, 'text' => 'no nonce' ), null );
+		$refused( $this->author, array( 'note' => $mine, 'text' => '   ' ), 'aiwm_note_' . $mine );
+		$this->assertSame( 'first <b>text</b>', $store->get( $mine )->body, 'refusals change nothing' );
+
+		$back = $this->post_as( $this->author, 'handle_note', array( 'note' => $mine, 'text' => "  edited\ntext  " ), 'aiwm_note_' . $mine );
+		$this->assertStringContainsString( 'aiwm_done=note_saved', $back );
+		$this->assertStringEndsWith( '#aiwm-notes-list', $back );
+		$r = $store->get( $mine );
+		$this->assertSame( "edited\ntext", $r->body, 'the new text, trimmed' );
+		$this->assertSame( array( 'topics' => array( 'garden' ) ), $r->fields, 'topics kept; no app is named as the source of words it did not write (the designer)' );
+		$this->assertSame( '2026-01-02 10:00:00', $r->created );
+		$this->assertSame( array( "edited\ntext" ), array_column( $store->query( array( 'owner' => $this->author ), 10 ), 'body' ), 'what the next recall reads' );
+		$page = $this->menu_page( $this->author, 'memory' );
+		$this->assertStringContainsString( '<td data-label="Saved by">You, in WordPress</td>', $page, 'the person who wrote these words' );
+		$this->assertStringNotContainsString( 'Claude Code', $page );
+
+		$this->assertStringContainsString( 'aiwm_done=note_forgotten', $this->post_as( $this->author, 'handle_note', array( 'note' => $mine ), 'aiwm_note_' . $mine ) );
+		$this->assertNull( $store->get( $mine ), 'forgotten' );
+		$this->assertNotNull( $store->get( $theirs ) );
+	}
+
 	/** Your notes lists the viewer's own notes, newest first, with text, topics and date; or says there are none, or why not. */
 	public function test_your_notes_lists_the_viewers_own_newest_first(): void {
 		$this->grant( $this->author );
@@ -1119,7 +1172,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertSame( 'On grok.com (on the web), open Connectors, then New Connector, then Custom.', $apps['grok']['steps'][0] );
 		$this->assertSame( 'On gemini.google.com, open Apps, then add a custom app with the address below.', $apps['gemini']['steps'][0] );
 		$this->assertSame( 'Anthropic&#039;s AI app, on the web, desktop and phone. Once added on the web, it shows in the phone app.', esc_html( $apps['claude']['note'] ) );
-		$this->assertSame( 'Web only; then it works in the Gemini phone app.', $apps['gemini']['note'] );
+		$this->assertSame( "Google's AI app. Needs a personal Google account in the US; work and school accounts can't add it. On Gemini Enterprise, your admin can. Add it on the web; then it works in the phone app.", $apps['gemini']['note'] );
 		// Codex, checked on codex-cli 0.170.0: the real address in a code span, then login, which opens the Allow screen.
 		$this->assertSame( array( 'In a terminal, run: `codex mcp add ai-with-me --url ' . Server::url() . '`', "Run `codex mcp login ai-with-me`. A browser opens this site: sign in and you'll see an Allow screen.", 'Pick what Codex may do. Done.' ), $apps['codex']['steps'] );
 		$this->assertSame( 'In a terminal, run: <code>codex mcp add ai-with-me --url ' . esc_html( Server::url() ) . '</code>', Steps::step( $apps['codex']['steps'][0] ) );
@@ -1141,10 +1194,10 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertArrayNotHasKey( 'note', $apps['chatgpt'] );
 		// The notes show under the steps, on the steps page and Your AI apps, each only with its own app.
 		$gemini = Steps::page( 'gemini' );
-		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="gemini">Web only; then it works in the Gemini phone app.</p>', $gemini );
+		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="gemini">Google&#039;s AI app. Needs a personal Google account in the US; work and school accounts can&#039;t add it. On Gemini Enterprise, your admin can. Add it on the web; then it works in the phone app.</p>', $gemini );
 		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="claude" hidden>', $gemini );
 		$this->grant( $this->author );
-		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="gemini" hidden>Web only; then it works in the Gemini phone app.</p>', $this->menu_page( $this->author ) );
+		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="gemini" hidden>Google&#039;s AI app. Needs a personal Google account in the US; work and school accounts can&#039;t add it. On Gemini Enterprise, your admin can. Add it on the web; then it works in the phone app.</p>', $this->menu_page( $this->author ) );
 	}
 
 	/**
@@ -1521,12 +1574,34 @@ class AdminTest extends WP_UnitTestCase {
 		$result = $run( 'aiwm_discovery' );
 		$this->assertSame( 'critical', $result['status'] );
 		$this->assertStringContainsString( '/.well-known/', $result['description'] );
-		// The CloudPanel case: its default nginx block, and the exact replacement that lets discovery through.
-		$this->assertStringContainsString( 'CloudPanel', $result['description'] );
-		$this->assertStringContainsString( esc_html( 'location ~ /.well-known { auth_basic off; allow all; }' ), $result['description'] );
-		$this->assertStringContainsString( esc_html( 'location ^~ /.well-known/acme-challenge/ { auth_basic off; allow all; }' ), $result['description'] );
-		$this->assertStringContainsString( 'nginx -t', $result['description'] );
 		$this->assertStringContainsString( '/.well-known/ai-catalog.json', $result['description'], 'the catalog needs the same /.well-known/ route' );
+		$this->assertStringNotContainsString( "\u{2014}", $result['description'], 'no em dash' );
+		// Not on CloudPanel: the general advice, word for word, and no CloudPanel words.
+		$general = esc_html( 'Choose a permalink structure other than Plain in Settings, Permalinks, or ask your host to let requests to /.well-known/ reach WordPress.' );
+		$this->assertStringContainsString( $general, $result['description'] );
+		$this->assertStringNotContainsString( 'CloudPanel', $result['description'] );
+		// On CloudPanel (#350): its own words, the one line to change in its Vhost editor, and nothing about the command line.
+		add_filter( 'aiwm_host_is_cloudpanel', '__return_true' );
+		$result = $run( 'aiwm_discovery' );
+		remove_filter( 'aiwm_host_is_cloudpanel', '__return_true' );
+		$this->assertSame( 'critical', $result['status'] );
+		$d = $result['description'];
+		$this->assertStringContainsString( 'This looks like a CloudPanel site', $d );
+		$this->assertStringContainsString( 'in CloudPanel, click Sites, open this site, then click the tab labelled Vhost', $d );
+		$this->assertStringContainsString( 'Find the line that starts with <code>' . esc_html( 'location ~ /.well-known {' ) . '</code>. Change only that start to <code>' . esc_html( 'location ^~ /.well-known/acme-challenge/ {' ) . '</code>, and leave the rest of the block as it is.', $d );
+		$this->assertStringContainsString( 'CloudPanel applies it when you save.', $d );
+		// The detection is a guess, so the general advice shows beside it, word for word.
+		$this->assertStringContainsString( $general, $d );
+		$this->assertMatchesRegularExpression( '#checks again every \d+ minutes, so this message can stay for a few minutes after you save\. Reload this page to check\.#', $d );
+		$this->assertSame( 4, substr_count( $d, '<p>' ), 'what failed, the general advice, the CloudPanel steps, and the recheck: one paragraph each' );
+		// The discovery address is escaped where it is printed.
+		$odd = static fn( string $url, string $path ): string => str_contains( $path, '.well-known' ) ? $url . '?x="<y>' : $url;
+		add_filter( 'home_url', $odd, 10, 2 );
+		$d = $run( 'aiwm_discovery' )['description'];
+		remove_filter( 'home_url', $odd, 10 );
+		$this->assertStringContainsString( '?x=&quot;&lt;y&gt;', $d );
+		$this->assertStringNotContainsString( '"<y>', $d );
+		$this->assertStringNotContainsString( 'nginx -t', $d );
 		$this->assertStringNotContainsString( "\u{2014}", $result['description'], 'no em dash' );
 		$fake = new WP_Error( 'http_request_failed', 'timeout' );
 		$this->assertSame( 'recommended', $run( 'aiwm_discovery' )['status'] );
@@ -1549,12 +1624,17 @@ class AdminTest extends WP_UnitTestCase {
 		);
 		$this->set_permalink_structure( '/%postname%/' );
 		delete_transient( 'aiwm_discovery' );
+		add_filter( 'aiwm_host_is_cloudpanel', '__return_true' );
 		$page = $this->menu_page( $this->admin );
+		remove_filter( 'aiwm_host_is_cloudpanel', '__return_true' );
 		$this->assertStringContainsString( '<strong>AI apps cannot find how to sign in.</strong> Connecting an app will wait until this is fixed.', $page );
 		$this->assertStringContainsString( '<details><summary>How to fix it</summary>', $page );
-		$this->assertStringContainsString( esc_html( 'location ^~ /.well-known/acme-challenge/ { auth_basic off; allow all; }' ), $page, 'the CloudPanel fix, on the page' );
+		$this->assertStringContainsString( '<code>' . esc_html( 'location ^~ /.well-known/acme-challenge/ {' ) . '</code>', $page, 'the CloudPanel fix, on the page (#350)' );
 		$this->assertLessThan( strpos( $page, '<section id="aiwm-apps"' ), strpos( $page, 'cannot find how to sign in' ), 'above the box' );
 		$this->assertSame( 1, $asked );
+		$minutes = (int) round( ( (int) get_option( '_transient_timeout_aiwm_discovery' ) - time() ) / MINUTE_IN_SECONDS );
+		$this->assertSame( 10, $minutes, 'kept 10 minutes' );
+		$this->assertStringContainsString( "checks again every {$minutes} minutes", $page, 'the notice says the number the cache keeps' );
 		$this->menu_page( $this->admin );
 		$this->assertSame( 1, $asked, 'kept, not asked again on every view' );
 		$this->assertStringNotContainsString( 'cannot find how to sign in', $this->menu_page( $this->admin, 'more' ), 'Your AI apps only' );

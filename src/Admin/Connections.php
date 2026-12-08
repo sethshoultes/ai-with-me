@@ -12,6 +12,7 @@ namespace AIWithMe\Admin;
 
 use AIWithMe\Abilities\Publish;
 use AIWithMe\Abilities\Settings;
+use AIWithMe\Abilities\Writes;
 use AIWithMe\Features;
 use AIWithMe\OAuth\Ceiling;
 use AIWithMe\OAuth\Clients;
@@ -38,6 +39,8 @@ final class Connections {
 		add_action( 'admin_post_aiwm_open_settings', array( self::class, 'handle_open_settings' ) );
 		add_action( 'admin_post_aiwm_close_settings', array( self::class, 'handle_close_settings' ) );
 		add_action( 'admin_post_aiwm_setting_undo', array( self::class, 'handle_setting_undo' ) );
+		add_action( 'admin_post_aiwm_write_undo', array( self::class, 'handle_write_undo' ) );
+		add_action( 'admin_post_aiwm_note', array( self::class, 'handle_note' ) );
 		// On the option, not the form, so WP-CLI and any other writer clear the switches the same way.
 		add_action( 'add_option_' . Features::OPTION, array( Publish::class, 'clear_switches_if_off' ) );
 		add_action( 'update_option_' . Features::OPTION, array( Publish::class, 'clear_switches_if_off' ) );
@@ -90,7 +93,7 @@ final class Connections {
 				'client'    => (string) $g->client_id,
 				'connected' => (string) $g->created_at,
 				'last_used' => null === $g->last_used ? null : (string) $g->last_used,
-				'abilities' => Features::for_grant( $served, Ceiling::can_publish( (string) $g->role ) ? $g->publish_on : null, Settings::served( $g->settings_on, (string) $g->role, (int) $g->user_id, (bool) $g->outside ) ),
+				'abilities' => Features::for_grant( $served, Ceiling::can_publish( (string) $g->role ) && null !== $g->publish_on, Settings::served( $g->settings_on, (string) $g->role, (int) $g->user_id, (bool) $g->outside ) ),
 				'role'      => (string) $g->role,
 				'leveled'   => Levels::holds_levels( $approved ),
 				'notes'     => Levels::holds_memory( $approved ),
@@ -419,6 +422,26 @@ final class Connections {
 		self::finish( self::set_role( $id, get_current_user_id(), $role ), 'role' );
 	}
 
+	/** On admin_post_aiwm_write_undo (#344): one row of Changes by AI apps. */
+	public static function handle_write_undo(): void {
+		$id = self::posted_grant(); // The button names a row by this field.
+		check_admin_referer( 'aiwm_write_undo_' . $id );
+		self::finish( Writes::undo( $id, get_current_user_id() ), 'undone', 'writes' ); // Back on the list, open, at the row now Undone.
+	}
+
+	/** On admin_post_aiwm_note (#356): Save one of the person's own notes with its posted text, or Forget it when none is posted. */
+	public static function handle_note(): void {
+		$id = isset( $_POST['note'] ) ? sanitize_text_field( wp_unslash( $_POST['note'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- names the nonce, checked next.
+		check_admin_referer( 'aiwm_note_' . $id );
+		$text = isset( $_POST['text'] ) ? (string) wp_unslash( $_POST['text'] ) : null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- a note's own text, kept as written and escaped where shown, as an app's save keeps it.
+		$done = Menu::note( $id, get_current_user_id(), $text );
+		if ( is_wp_error( $done ) ) {
+			self::finish( $done, '' ); // Says why, and stops.
+		}
+		wp_safe_redirect( add_query_arg( 'aiwm_done', null === $text ? 'note_forgotten' : 'note_saved', Menu::url( 'memory' ) ) . '#aiwm-notes-list' );
+		exit;
+	}
+
 	/** On admin_post_aiwm_publish_undo. */
 	public static function handle_undo(): void {
 		$id = self::posted_grant();
@@ -675,6 +698,8 @@ final class Connections {
 			'levels'            => __( 'Saved what that app can see. It holds from its next request.', 'ai-with-me' ),
 			'settings_opened'   => __( 'That app can change AI With Me\'s settings now. Each change is listed under More.', 'ai-with-me' ),
 			'settings_closed'   => __( 'That app can no longer change settings.', 'ai-with-me' ),
+			'note_saved'        => __( 'Note saved. Every app sees the new text from now on.', 'ai-with-me' ),
+			'note_forgotten'    => __( 'Note forgotten.', 'ai-with-me' ),
 		);
 		if ( ! isset( $messages[ $done ] ) ) {
 			return;
@@ -697,8 +722,9 @@ final class Connections {
 	 * error), else 403.
 	 *
 	 * @param true|int|WP_Error $result The action's result; an int is a count.
+	 * @param string            $key    A list's key: back to it, shown in full.
 	 */
-	private static function finish( bool|int|WP_Error $result, string $done ): void {
+	private static function finish( bool|int|WP_Error $result, string $done, string $key = '' ): void {
 		if ( is_wp_error( $result ) ) {
 			$data = $result->get_error_data();
 			wp_die(
@@ -722,7 +748,8 @@ final class Connections {
 		if ( '' !== $pill ) {
 			$args['app'] = $pill; // Back to the pill the action came from.
 		}
-		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
+		$args['all'] = '' === $key ? false : $key; // A list's own action comes back to that list, shown in full.
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) . ( '' === $key ? '' : '#aiwm-' . $key . '-list' ) );
 		exit;
 	}
 

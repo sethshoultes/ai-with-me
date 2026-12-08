@@ -57,7 +57,7 @@ final class Steps {
 			'gemini'      => array(
 				'name'  => 'Gemini',
 				'steps' => array( __( 'On gemini.google.com, open Apps, then add a custom app with the address below.', 'ai-with-me' ), $allow, __( 'Pick what Gemini may do. Done.', 'ai-with-me' ) ),
-				'note'  => __( 'Web only; then it works in the Gemini phone app.', 'ai-with-me' ),
+				'note'  => __( "Google's AI app. Needs a personal Google account in the US; work and school accounts can't add it. On Gemini Enterprise, your admin can. Add it on the web; then it works in the phone app.", 'ai-with-me' ), // Personal US accounts only (Google's help), as the hosted steps say.
 			),
 			'grok'        => array(
 				'name'  => 'Grok',

@@ -14,6 +14,7 @@ use AIWithMe\Abilities\Settings;
 use AIWithMe\Abilities\SiteInfo;
 use AIWithMe\Abilities\Terms;
 use AIWithMe\Abilities\Write;
+use AIWithMe\Abilities\Writes;
 use AIWithMe\Admin\Connections;
 use AIWithMe\Admin\Health;
 use AIWithMe\Admin\Menu;
@@ -36,7 +37,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.4.15';
+	public const VERSION = '0.4.16';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */
@@ -116,8 +117,8 @@ final class Plugin {
 				'label'   => __( 'Drafts', 'ai-with-me' ),
 				'consent' => __( 'Write new draft posts and change drafts that are not live yet.', 'ai-with-me' ),
 				'tools'   => array(
-					Write::CREATE_NAME => array( 'execute_callback' => array( Write::class, 'create' ) ) + $can,
-					Write::UPDATE_NAME => array( 'execute_callback' => array( Write::class, 'update' ) ) + $can,
+					Write::CREATE_NAME => array( 'execute_callback' => Writes::wrap( 'create', array( Write::class, 'create' ) ) ) + $can,
+					Write::UPDATE_NAME => array( 'execute_callback' => Writes::wrap( 'edit', array( Write::class, 'update' ) ) ) + $can,
 				),
 			),
 			$base + array(
@@ -126,7 +127,7 @@ final class Plugin {
 				'consent' => __( 'Add images to your Media Library and set a draft\'s featured image.', 'ai-with-me' ),
 				'tools'   => array(
 					Media::NAME => array(
-						'execute_callback'    => array( Media::class, 'add' ),
+						'execute_callback'    => Writes::wrap( 'image', array( Media::class, 'add' ) ),
 						'permission_callback' => array( Media::class, 'may' ),
 					),
 				),
@@ -136,7 +137,7 @@ final class Plugin {
 				'label'   => __( 'Categories and tags', 'ai-with-me' ),
 				'consent' => __( 'Set the categories and tags of drafts.', 'ai-with-me' ),
 				'tools'   => array(
-					Terms::NAME => array( 'execute_callback' => array( Terms::class, 'set' ) ) + $can,
+					Terms::NAME => array( 'execute_callback' => Writes::wrap( 'terms', array( Terms::class, 'set' ) ) ) + $can,
 				),
 			),
 			$base + array(
@@ -191,6 +192,7 @@ final class Plugin {
 		Clients::prune();
 		RateLimit::purge();
 		Publish::purge();
+		Writes::purge();
 		Settings::purge();
 	}
 
