@@ -156,7 +156,7 @@ The tools file that ships with AI With Me, `tools/ai-with-me.tools.json`, is a l
 
 A tool may be destructive: it may delete or overwrite something. Say so in its file with `"destructive": true`. That is the only place it is said.
 
-- AI With Me writes the sign-in wording for a destructive tool from that mark, "<tool label> can change or remove what is already on this site." It never uses your own sentence for it, so a tool cannot hide what it does.
+- AI With Me writes the sign-in wording for a destructive tool from that mark, in one line above the Allow button: "These can change or remove what is already on your site: <tool labels>." It never uses your own sentence for it, so a tool cannot hide what it does.
 - When a tool becomes destructive in a later release, people who connected before are asked again.
 - A tool that only reads is `"readonly": true`. Mark it truthfully, because the sign-in page shows people what they are approving.
 

@@ -9,6 +9,7 @@
 
 namespace AIWithMe\Admin;
 
+use AIWithMe\Abilities\FeaturedImage;
 use AIWithMe\Abilities\Publish;
 use AIWithMe\Abilities\Settings;
 use AIWithMe\Abilities\Writes;
@@ -174,17 +175,22 @@ final class Menu {
 		$chosen = '' !== $asked ? $asked : (string) ( array_key_first( array_intersect_key( $apps, $mine ) ) ?? array_key_first( $apps ) );
 		$more   = __( 'May do: the most this app can do on your site. It saves as soon as you pick. Acts as: an app works as the person who connected it, so it can do only what they can.', 'ai-with-me' ) . ' ' . __( 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app\'s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.', 'ai-with-me' );
 		if ( Features::is_on( 'publish' ) ) {
-			$more .= ' ' . __( 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Can\'t publish yet means its May do doesn\'t include publishing, or its switch is off.', 'ai-with-me' );
+			$more .= ' ' . __( 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Publishing is off means its May do doesn\'t include publishing, or its switch is off.', 'ai-with-me' );
 		}
-		printf( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">%s</h2><p>%s</p>%s</div>', esc_html__( 'Your AI apps', 'ai-with-me' ), esc_html__( 'Pick your app. It connects as whoever signs in on the Allow screen.', 'ai-with-me' ), self::learn_more( esc_html( $more ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		printf( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">%s</h2><p>%s</p>%s</div>', esc_html__( 'Your AI apps', 'ai-with-me' ), esc_html__( 'Copy this, or pick your app for its steps. It connects as whoever signs in on the Allow screen.', 'ai-with-me' ), self::learn_more( esc_html( $more ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		echo Steps::prompt(); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		// #362, as the hosted Home with its pills kept in view (the lead's ruling): the prompt, the pills, then a fold with
+		// each app's note and numbered steps, the address and the QR code beside them. It opens on a pick, an app asked
+		// for, or a connected app, so no connection's controls hide.
 		self::pills( $apps, $chosen, $mine );
-		echo '<div class="aiwm-connect-body"><div class="aiwm-connect-main">';
+		printf( '<details class="aiwm-appsteps"%s><summary>%s</summary><div class="aiwm-connect-body"><div class="aiwm-connect-main">', '' !== $asked || array() !== $mine ? ' open' : '', esc_html__( 'Step by step for each app', 'ai-with-me' ) );
 		foreach ( $apps as $slug => $app ) {
+			echo Steps::note( $slug, $chosen === $slug ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 			printf( '<ol class="aiwm-steps" data-app="%s"%s>', esc_attr( $slug ), $chosen === $slug ? '' : ' hidden' );
 			foreach ( $app['steps'] as $step ) {
 				echo '<li>' . Steps::step( $step ) . '</li>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 			}
-			echo '</ol>' . Steps::note( $slug, $chosen === $slug ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+			echo '</ol>';
 		}
 		echo Steps::address(); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		foreach ( array_keys( $apps ) as $slug ) {
@@ -196,12 +202,9 @@ final class Menu {
 		// For an add-on's part of the connect card. Core puts no role choice here: the Allow screen is where it's made (#228).
 		do_action( 'aiwm_connect_card_roles' );
 		echo '</div>';
-		[ $named, $copy ] = array( '<span data-aiwm-name>' . esc_html( $apps[ $chosen ]['name'] ) . '</span>', sprintf( '<span data-aiwm-copyable data-plain="%1$s" data-with-id="%2$s">%3$s</span>', esc_attr__( 'the address', 'ai-with-me' ), esc_attr__( 'the address and Client ID', 'ai-with-me' ), esc_html( '' === Steps::client_id( $chosen, false ) ? __( 'the address', 'ai-with-me' ) : __( 'the address and Client ID', 'ai-with-me' ) ) ) ); // The picked app's name, and what its steps page has ready to copy (Muse's Client ID too): the picker rewrites both (#4683, #276).
-		/* translators: 1: the picked AI app's name, 2: what its steps page has ready to copy ("the address", or "the address and Client ID"). */
-		$caption = sprintf( esc_html__( 'On your phone? Scan to open the steps for %1$s, with %2$s ready to copy.', 'ai-with-me' ), $named, $copy ) . self::learn_more( esc_html__( 'ChatGPT, Claude, Gemini and Grok add connectors on the web first, then they work on the phone.', 'ai-with-me' ) );
-		$codes   = self::qr_codes( array_keys( $apps ), $chosen, $caption );
+		$codes = self::qr_codes( array_keys( $apps ), $chosen, esc_html__( 'On your phone? Scan to open these steps.', 'ai-with-me' ) );
 		echo '' === $codes ? '' : '<div class="aiwm-qr-slot">' . $codes . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-		echo '</div>';
+		echo '</div></details>';
 		foreach ( $mine as $slug => $rows ) { // Below one rule, and switched with its pill.
 			printf( '<div class="aiwm-conn" data-app="%s"%s>%s</div>', esc_attr( $slug ), $chosen === $slug ? '' : ' hidden', self::connected_block( $rows, $slug, $other ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		}
@@ -317,7 +320,7 @@ final class Menu {
 	private static function pills( array $apps, string $chosen, array $mine ): void {
 		echo '<div role="tablist" aria-label="' . esc_attr__( 'AI app', 'ai-with-me' ) . '" class="aiwm-pills">';
 		foreach ( $apps as $slug => $app ) {
-			printf( '<a role="tab" class="aiwm-pill" href="%s" aria-selected="%s" data-aiwm-pick="%s" data-aiwm-label="%s">%s%s</a>', esc_url( self::pill_url( $slug ) ), $chosen === $slug ? 'true' : 'false', esc_attr( $slug ), esc_attr( $app['name'] ), esc_html( $app['name'] ), isset( $mine[ $slug ] ) ? '<span class="aiwm-muted"> ' . esc_html__( '(connected)', 'ai-with-me' ) . '</span>' : '' );
+			printf( '<a role="tab" class="aiwm-pill" href="%s" aria-selected="%s" data-aiwm-pick="%s" data-aiwm-label="%s"%s>%s%s</a>', esc_url( self::pill_url( $slug ) ), $chosen === $slug ? 'true' : 'false', esc_attr( $slug ), esc_attr( $app['name'] ), isset( $mine[ $slug ] ) ? ' data-connected' : '', esc_html( $app['name'] ), isset( $mine[ $slug ] ) ? '<span class="screen-reader-text"> ' . esc_html__( '(connected)', 'ai-with-me' ) . '</span>' : '' ); // Connected: a green dot (#362), the word for a screen reader.
 		}
 		echo '</div>';
 	}
@@ -484,6 +487,7 @@ final class Menu {
 		}
 		$what  = array_combine( array( 'create', 'edit', 'image', 'terms', 'undo' ), array( __( 'Made a draft', 'ai-with-me' ), __( 'Edited', 'ai-with-me' ), __( 'Added an image', 'ai-with-me' ), __( 'Set categories and tags', 'ai-with-me' ), __( 'Undid an AI change', 'ai-with-me' ) ) );
 		$says  = array_combine( array( 'undone', 'changed', 'in-use' ), array( __( 'Undone', 'ai-with-me' ), __( 'Changed since', 'ai-with-me' ), __( 'In use', 'ai-with-me' ) ) );
+		$shown = $wpdb->get_col( $wpdb->prepare( "SELECT meta_value FROM %i WHERE meta_key = '_thumbnail_id' AND FIND_IN_SET(meta_value, %s)", $wpdb->postmeta, implode( ',', array_map( 'intval', array_column( array_filter( $rows, static fn( $r ) => 'image' === $r->action && null === $r->undone_at ), 'post_id' ) ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one indexed lookup: a featured image says In use up front; the full scan stays at Undo (the designer).
 		$cells = array();
 		$all   = array_column( $rows, null, 'id' );
 		foreach ( $rows as $r ) {
@@ -498,10 +502,11 @@ final class Menu {
 			$file    = 'image' !== $r->action || $gone ? '' : ( 0 !== $from ? $name : __( 'Media Library', 'ai-with-me' ) ) . ' · ';
 			$cells[] = array( esc_html( 0 !== $from ? get_the_title( $from ) : $name ) . '<span class="aiwm-muted">' . esc_html( $file . $by ) . '</span>', esc_html( ( $what[ $r->action ] ?? $r->action ) . ( null === $r->done_at ? ' ' . __( '(not confirmed)', 'ai-with-me' ) : '' ) ), '<span class="aiwm-muted">' . esc_html( self::when( $r->created_at ) ) . '</span>' );
 			$state   = Writes::state( $r );
+			$state   = 'undo' === $state && 'image' === $r->action && in_array( (string) $r->post_id, $shown, true ) ? 'in-use' : $state;
 			ob_start();
 			if ( 'undo' === $state ) {
 				/* translators: %s: the file or post title. */
-				$ask = array_combine( array( 'image', 'create' ), array( __( 'This deletes %s from the Media Library for good.', 'ai-with-me' ), __( 'This moves %s to the trash.', 'ai-with-me' ) ) );
+				$ask = array_combine( array( 'image', 'create' ), array( __( 'If no post uses it, this deletes %s from the Media Library for good.', 'ai-with-me' ), 'attachment' === get_post_type( (int) get_post_meta( $post, FeaturedImage::META, true ) ) ? __( 'This moves %s to the trash, with the featured image made for it.', 'ai-with-me' ) : __( 'This moves %s to the trash.', 'ai-with-me' ) ) );
 				Connections::button( 'aiwm_write_undo', (int) $r->id, __( 'Undo', 'ai-with-me' ), 'button', isset( $ask[ $r->action ] ) ? sprintf( $ask[ $r->action ], $name ) : '' ); // Asked first where it can't be undone here (the designer).
 			}
 			$cells[ count( $cells ) - 1 ][] = (string) ob_get_clean() . esc_html( $says[ $state ] ?? '' ); // As the publish list says it: no Undo that can only fail.

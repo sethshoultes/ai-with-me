@@ -170,6 +170,10 @@ final class Write {
 		if ( '' === $fields['post_title'] ) {
 			return new WP_Error( 'invalid_input', __( 'title must not be empty.', 'ai-with-me' ), array( 'status' => 400 ) );
 		}
+		$want = $input['featured_image'] ?? true;
+		if ( ! is_bool( $want ) ) {
+			return new WP_Error( 'invalid_input', __( 'featured_image must be true or false.', 'ai-with-me' ), array( 'status' => 400 ) );
+		}
 		$id = wp_insert_post(
 			wp_slash(
 				$fields + array(
@@ -183,7 +187,12 @@ final class Write {
 		if ( is_wp_error( $id ) ) {
 			return $id;
 		}
-		return self::reply( get_post( $id ) );
+		// The draft is saved first and kept whatever happens to its image (#364).
+		$alt = $want ? FeaturedImage::make( get_post( $id ) ) : FeaturedImage::none( __( 'none was asked for.', 'ai-with-me' ) );
+		return self::reply( get_post( $id ) ) + array(
+			'featured_image_alt'  => is_wp_error( $alt ) ? null : $alt,
+			'featured_image_note' => is_wp_error( $alt ) ? $alt->get_error_message() : null,
+		);
 	}
 
 	/**

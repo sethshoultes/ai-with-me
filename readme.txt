@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.16
+Stable tag: 0.4.17
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -98,7 +98,7 @@ It keeps a list of the apps you connected, the sign-ins you allowed, and short-l
 
 == External services ==
 
-AI With Me works with outside services only in the cases below, and only after someone signed in to your site acts. The plugin itself never sends your posts, your visitors' details or anything from your database to anyone. Each request it makes names the plugin and its version, and never your site's address.
+AI With Me works with outside services only in the cases below, and only after someone signed in to your site acts. The plugin itself never sends your posts, your visitors' details or anything from your database to anyone, except a new draft's title and opening words to the AI provider you connected yourself (below). Each request it makes names the plugin and its version, and never your site's address.
 
 **The AI app you connect.** When you press Allow on your site, your browser goes back to the app with a one-time code, and the app trades it with your site for a key. From then on the app reads and writes on your site, through your site's own address, within what you allowed: the posts, pages and drafts you let it see and change, and, if you add the Memory add-on, the notes you let it see. What the app does with them is up to its maker. The apps the plugin knows by name, and where your browser goes back to:
 
@@ -114,6 +114,8 @@ Any other app you connect, such as Claude Code or Codex on your own computer, co
 **An image's address.** When your AI app asks it to add an image from a web address, the plugin downloads that one address from your server. It accepts only JPEG, PNG, GIF and WebP images, up to 10 MB, and gives up after 10 seconds. Like any web request, this shows your server's IP address. Nothing else about your site is sent.
 
 The addresses in these two cases are chosen by your AI app and not by us. The plugin needs no account.
+
+**Your own AI provider, for a draft's featured image.** When your AI app makes a draft, and you have connected an AI provider such as Google or OpenAI with your own key in Settings → Connectors, WordPress's own AI client sends that provider the draft's title and its excerpt (or its first 40 words), to make one featured image and one sentence of alt text. If the provider answers with the image's web address, the plugin downloads it as above. The plugin uses only that key, through WordPress, and never reads it. The provider's terms and privacy policy are the ones you agreed to when you got the key. With no provider connected, nothing is sent, and the draft has no featured image. An app can also ask for none.
 
 **Update checks.** About twice a day, the plugin asks ai-with-me.com for its newest version, and it downloads the new version from there when you update. An add-on we publish asks for its own updates the same way. Like any web request, this shows your server's IP address. Nothing else is sent.
 
@@ -141,6 +143,13 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.17 =
+* Your AI apps: the box opens with one prompt to copy into your AI app, naming your site's address, with one Copy button. The app pills stay in view, a connected app has a green dot, and each app's steps, the address and the phone QR code sit folded under "Step by step for each app".
+* Your AI apps: asks such as Disconnect open as buttons with Cancel, and the button you need gets the focus.
+* The Allow screen says what the app can do on its own, and how to take that back later.
+* Drafts: if you connected your own AI provider in Settings → Connectors, a draft an AI app makes gets a featured image and one sentence of alt text. With no provider connected, nothing is sent.
+* More: Undo checks whether an image is in use when you press it, and a change saved in the same second as its record shows as changed.
 
 = 0.4.16 =
 * More: every draft, edit, image and term change an AI app makes is recorded and listed, and you can undo each one while nobody has changed it since. A draft goes to the trash, an edit goes back to the revision before it, an unused image is deleted after you confirm, and terms come back. One that has changed since says "Changed since", and an image in use says "In use".
@@ -219,7 +228,7 @@ Replace the example address with the addresses your proxy connects from. Tools >
 * When Author is picked for you, its card says it is the lowest role that writes, with publishing off until you turn it on.
 * When AI apps can't find how to sign in to your site, the Connect an AI app tab says so, and "How to fix it" gives the fix, including the one for CloudPanel.
 * On the Plugins screen, AI With Me says what it does and links to Connect an AI app.
-* Under Your AI apps, a row without a switch says why: "Can't publish yet: only <person> can let it publish." on someone else's app, and for the settings switch, who can turn it on.
+* Under Your AI apps, a row without a switch says why: "Publishing is off: only <person> can let it publish." on someone else's app, and for the settings switch, who can turn it on.
 * Under More, "Undo a settings change by an AI" is always there for an administrator, and says "No changes yet" until an app changes something.
 * The Memory tab counts your own notes and says that team notes and skills are counted in Site memory. Learn more says where your notes are kept, and mentions GitHub only once that add-on is active.
 

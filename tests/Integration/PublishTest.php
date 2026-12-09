@@ -46,6 +46,7 @@ class PublishTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		self::sign_in( null );
+		Aiwm_Test_Ai_Provider::$prompts = array();
 		$this->restore_registry();
 		$_POST    = array();
 		$_REQUEST = array();
@@ -170,7 +171,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->grant( $this->author, null, 'Example App', 'drafts' );
 		$open = $this->switched_on( $this->author );
 		$page = $this->page_as( $this->author );
-		foreach ( array( 'aiwm_publish_on', 'aiwm_publish_off', "Can't publish yet", '>Let it publish</button>', 'Connect this app again to use publishing' ) as $gone ) {
+		foreach ( array( 'aiwm_publish_on', 'aiwm_publish_off', '>Let it publish</button>', 'Connect this app again to use publishing' ) as $gone ) {
 			$this->assertStringNotContainsString( $gone, $page );
 		}
 		$this->assertSame( 1, substr_count( $page, 'name="action" value="aiwm_close_publishing"' ), 'the open row: one Stop publishing' );
@@ -700,7 +701,7 @@ class PublishTest extends WP_UnitTestCase {
 		$more = $this->page_as( $this->author, 'more' );
 		$this->assertSame( 4, substr_count( $more, 'value="aiwm_write_undo"' ), 'each row offers Undo' );
 		$list = substr( $more, (int) strpos( $more, 'id="aiwm-writes-list"' ), (int) strpos( $more, '</table>', (int) strpos( $more, 'id="aiwm-writes-list"' ) ) - (int) strpos( $more, 'id="aiwm-writes-list"' ) );
-		$this->assertStringContainsString( '<span class="aiwm-ask-text">This deletes ' . esc_html( $file ) . ' from the Media Library for good.</span>', $list, 'asked before an image is deleted' );
+		$this->assertStringContainsString( '<span class="aiwm-ask-text">If no post uses it, this deletes ' . esc_html( $file ) . ' from the Media Library for good.</span>', $list, 'asked before an image is deleted' );
 		$this->assertStringContainsString( '<span class="aiwm-ask-text">This moves Made by the app to the trash.</span>', $list );
 		$this->assertSame( 2, substr_count( $list, 'aiwm-ask-text' ), 'an edit and terms go back without asking' );
 		$this->assertSame( $file, self::writes()[2]->prior, 'an image row keeps its name' );
@@ -735,20 +736,177 @@ class PublishTest extends WP_UnitTestCase {
 		set_post_thumbnail( $made, $img );
 		$more = $this->page_as( $this->author, 'more' );
 		$this->assertSame( 3, substr_count( $more, '<td data-label="">Changed since</td>' ) );
-		$this->assertStringContainsString( '<td data-label="">In use</td>', $more );
+		$this->assertStringContainsString( '<td data-label="">In use</td>', $more, 'a featured image says so up front, from one lookup (the designer)' );
 		$this->assertStringNotContainsString( 'value="aiwm_write_undo"', $more, 'no Undo that can only fail' );
-		foreach ( $rows as $row ) {
-			$this->assertSame( 'aiwm_changed', Writes::undo( $row, $this->author )->get_error_code() );
+		foreach ( $rows as $i => $row ) {
+			$this->assertSame( 2 === $i ? 'aiwm_in_use' : 'aiwm_changed', Writes::undo( $row, $this->author )->get_error_code() );
 		}
 		$this->assertSame( 'This image is in use on a post; remove it there first.', Writes::undo( $rows[2], $this->author )->get_error_message() );
 		$this->assertSame( array( 'draft', 'After' ), array( get_post_status( $made ), get_the_title( $old ) ), 'nothing changed' );
 		$this->assertNotNull( get_post( $img ) );
 		$this->assertCount( 4, self::writes(), 'a refused undo leaves no row' );
 		delete_post_thumbnail( $made );
-		wp_update_post( array( 'ID' => $old, 'post_content' => '<img src="' . wp_get_attachment_image_url( $img, 'thumbnail' ) . '">' ) );
-		$this->assertSame( 'in-use', Writes::state( self::writes()[2] ), 'in a post\'s content, at any size' );
-		wp_update_post( array( 'ID' => $old, 'post_content' => 'No image.' ) );
+		$page = $this->draft( $this->other ); // Its own post, so $old stays changed since whatever second this runs in.
+		wp_update_post( array( 'ID' => $page, 'post_content' => '<img src="' . wp_get_attachment_image_url( $img, 'thumbnail' ) . '">' ) );
+		$this->assertSame( 'in-use', Writes::state( self::writes()[2], true ), 'in a post\'s content, at any size' );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertStringNotContainsString( 'In use', $more, 'only in content: found when Undo is pressed, not up front' );
+		$this->assertStringContainsString( 'value="aiwm_write_undo"><input type="hidden" name="grant_id" value="' . $rows[2] . '">', $more, 'the image offers Undo' );
+		$back = $this->post_as( $this->author, 'handle_write_undo', array( 'grant_id' => $rows[2] ), 'aiwm_write_undo_' . $rows[2] );
+		$this->assertStringContainsString( 'aiwm_done=in_use', $back, 'not an error page: back on the list (the designer)' );
+		$this->assertStringContainsString( 'aiwm_n=' . $img, $back );
+		$this->assertStringContainsString( 'all=writes', $back, 'the list open' );
+		$this->assertStringNotContainsString( '#', $back, 'no jump past the notice: it opens at the top (the designer)' );
+		$this->assertNotNull( get_post( $img ), 'not deleted' );
+		$_GET['aiwm_done'] = 'in_use';
+		$_GET['aiwm_n']    = (string) $img;
+		$this->assertStringContainsString( '<div class="notice notice-warning"><p>' . esc_html( get_the_title( $img ) ) . ' is in use on a post, so it was not deleted. Remove it there first.</p></div>', $this->page_as( $this->author, 'more' ), 'naming the image' );
+		$_GET['aiwm_n'] = (string) $made;
+		$this->assertStringContainsString( '<p>That image is in use on a post', $this->page_as( $this->author, 'more' ), 'an id that is no image names nothing' );
+		unset( $_GET['aiwm_done'], $_GET['aiwm_n'] );
+		wp_update_post( array( 'ID' => $page, 'post_content' => 'No image.' ) );
 		$this->assertTrue( Writes::undo( $rows[2], $this->author ), 'unused again' );
+	}
+
+	/** #344, Fable's note on #351: More runs no "In use" scan per image row; Undo runs it once, when pressed. */
+	public function test_more_runs_no_in_use_scan_and_undo_runs_it_when_pressed(): void {
+		list( , , , $rows ) = $this->four_changes();
+		$scans = 0;
+		$count = static function ( $sql ) use ( &$scans ) {
+			$scans += false !== stripos( $sql, ' REGEXP ' ) ? 1 : 0;
+			return $sql;
+		};
+		add_filter( 'query', $count );
+		$more = $this->page_as( $this->author, 'more' );
+		$this->assertSame( 0, $scans, 'the page load scans nothing' );
+		$this->assertSame( 4, substr_count( $more, 'value="aiwm_write_undo"' ), 'each row still offers Undo' );
+		$this->assertTrue( Writes::undo( $rows[2], $this->author ), 'the unused image is deleted' );
+		remove_filter( 'query', $count );
+		$this->assertSame( 1, $scans, 'one scan, when its Undo was pressed' );
+	}
+
+	/** #364: a draft made with its featured image, by the site's own AI (the test provider in core's AI client). */
+	private function draft_with_image( ?array $names = null ): array {
+		update_option( Aiwm_Test_Ai_Provider::SETTING, 'not-a-real-key' );
+		$this->as_connection( $this->author, $this->grant( $this->author, $names, 'Example App', 'author' ) );
+		$r = self::ability( Write::CREATE_NAME, array( 'title' => 'Made with a picture', 'markdown' => 'x' ) );
+		self::sign_in( null );
+		delete_option( Aiwm_Test_Ai_Provider::SETTING );
+		$this->assertSame( 'draft', get_post_status( $r['id'] ) );
+		return array( (int) $r['id'], $r['featured_image'], (int) self::writes()[0]->id, $r['featured_image_note'] );
+	}
+
+	public function test_an_app_without_the_images_feature_gets_its_draft_with_no_image(): void {
+		list( , $img, , $note ) = $this->draft_with_image( array( Write::CREATE_NAME ) );
+		$this->assertNull( $img );
+		$this->assertSame( 'No featured image: this app isn\'t allowed to add images.', $note );
+		$this->assertSame( array(), Aiwm_Test_Ai_Provider::$prompts, 'nothing sent to the AI' );
+		$this->assertStringContainsString( '<span class="aiwm-ask-text">This moves Made with a picture to the trash.</span>', $this->page_as( $this->author, 'more' ), 'no image: Undo asks as before' );
+		list( , $img ) =$this->draft_with_image( array( Write::CREATE_NAME, Media::NAME ) );
+		$this->assertIsInt( $img, 'with Images approved, it gets one' );
+	}
+
+	public function test_undo_of_a_draft_deletes_the_featured_image_made_for_it(): void {
+		list( $made, $img, $row ) = $this->draft_with_image();
+		$this->assertStringContainsString( '<span class="aiwm-ask-text">This moves Made with a picture to the trash, with the featured image made for it.</span>', $this->page_as( $this->author, 'more' ), 'Undo asks first, naming the image too' );
+		$this->assertSame( array( 'create', 'undo', 'undo' ), array( self::writes()[0]->action, Writes::state( self::writes()[0] ), Writes::state( self::writes()[0], true ) ), 'one row; setting its image did not make the draft read as changed' );
+		$this->assertTrue( Writes::undo( $row, $this->author ) );
+		$this->assertSame( 'trash', get_post_status( $made ) );
+		$this->assertNull( get_post( $img ), 'the image made for it is deleted too' );
+	}
+
+	public function test_undo_of_a_draft_leaves_its_image_when_another_post_uses_it(): void {
+		list( $made, $img, $row ) = $this->draft_with_image();
+		set_post_thumbnail( $this->draft( $this->author ), $img );
+		$this->assertTrue( Writes::undo( $row, $this->author ), 'the draft\'s undo still goes ahead' );
+		$this->assertSame( 'trash', get_post_status( $made ) );
+		$this->assertNotNull( get_post( $img ), 'the image another post uses is kept' );
+	}
+
+	/**
+	 * #344's last box: a person's save in the very second the row was marked done reads as changed, where the time, to
+	 * the second, cannot tell; with no save since, a draft and an edit still read as unchanged.
+	 */
+	public function test_a_save_in_the_rows_own_second_reads_changed_and_no_save_reads_unchanged(): void {
+		global $wpdb;
+		list( $made, $old, , $rows ) = $this->four_changes();
+		$same = static function ( int $row, int $post ) use ( $wpdb ): void { // The row done in the post's last-saved second.
+			$wpdb->update( $wpdb->prefix . 'aiwm_writes', array( 'done_at' => get_post_field( 'post_modified_gmt', $post ) ), array( 'id' => $row ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		};
+		$state = static fn( int $i ) => Writes::state( self::writes()[ $i ] );
+		$same( $rows[0], $made );
+		$same( $rows[1], $old );
+		$this->assertSame( array( 'undo', 'undo' ), array( $state( 0 ), $state( 1 ) ), 'no save since: unchanged' );
+		foreach ( array( array( $made, $rows[0] ), array( $old, $rows[1] ) ) as $pair ) {
+			$done = (string) self::writes()[ array_search( $pair[1], $rows, true ) ]->done_at;
+			wp_update_post( array( 'ID' => $pair[0], 'post_title' => 'A person\'s own words' ) );
+			$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => $done ), array( 'ID' => $pair[0] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the same second as the row.
+			clean_post_cache( $pair[0] );
+		}
+		$this->assertSame( array( 'changed', 'changed' ), array( $state( 0 ), $state( 1 ) ), 'a save in the row\'s own second: changed' );
+		$this->assertWPError( Writes::undo( $rows[1], $this->author ), 'and Undo refuses it' );
+		$this->assertSame( 'A person\'s own words', get_post_field( 'post_title', $old ), 'the person\'s save stays (raw: the title filter curls the apostrophe)' );
+	}
+
+	/**
+	 * #361's review edge: an AI edit that changes no text writes no revision, so a person's
+	 * save in the row's own second must still read changed. Undo needs the newest saved revision the row stored.
+	 */
+	public function test_after_an_ai_edit_of_no_text_a_same_second_save_reads_changed_and_keeps_the_words(): void {
+		global $wpdb;
+		$g   = $this->grant( $this->author, null, 'Example App', 'author' );
+		$old = $this->draft( $this->author, array( 'post_title' => 'Before' ) );
+		$rev = wp_save_post_revision( $old ); // It has a saved version already.
+		$this->as_connection( $this->author, $g );
+		$this->assertNotWPError( self::ability( Write::UPDATE_NAME, array( 'post_id' => $old, 'title' => 'Before' ) ), 'the same title again: no revision' );
+		self::sign_in( null );
+		$row = self::writes()[0];
+		$this->assertSame( (string) $rev, $row->newest_rev, 'the newest saved revision at the AI\'s change' );
+		wp_update_post( array( 'ID' => $old, 'post_title' => 'A person\'s own words' ) );
+		$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => $row->done_at ), array( 'ID' => $old ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the row's own second.
+		clean_post_cache( $old );
+		$this->assertSame( 'changed', Writes::state( $row ) );
+		$this->assertWPError( Writes::undo( (int) $row->id, $this->author ), 'Undo refuses it' );
+		$this->assertSame( 'A person\'s own words', get_post_field( 'post_title', $old ), 'the person\'s words stay' );
+	}
+
+	/**
+	 * #361: under a revision cap a person's save adds one revision and WordPress deletes the oldest, so a
+	 * count stays the same. The newest revision still moves, so a same-second save reads changed and Undo refuses.
+	 */
+	public function test_under_a_revision_cap_a_same_second_save_reads_changed(): void {
+		global $wpdb;
+		$keep = static fn(): int => 3;
+		add_filter( 'wp_revisions_to_keep', $keep );
+		$g   = $this->grant( $this->author, null, 'Example App', 'author' );
+		$old = $this->draft( $this->author, array( 'post_title' => 'One' ) );
+		wp_save_post_revision( $old );
+		wp_update_post( array( 'ID' => $old, 'post_title' => 'Two' ) );
+		$this->as_connection( $this->author, $g );
+		$this->assertNotWPError( self::ability( Write::UPDATE_NAME, array( 'post_id' => $old, 'title' => 'The AI\'s' ) ) );
+		self::sign_in( null );
+		$row = self::writes()[0];
+		$this->assertCount( 3, wp_get_post_revisions( $old ), 'at the cap' );
+		wp_update_post( array( 'ID' => $old, 'post_title' => 'A person\'s own words' ) );
+		$this->assertCount( 3, wp_get_post_revisions( $old ), 'still at the cap (the oldest went, the edit\'s restore point stays): a count cannot tell' );
+		$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => $row->done_at ), array( 'ID' => $old ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the row's own second.
+		clean_post_cache( $old );
+		$this->assertSame( 'changed', Writes::state( $row ) );
+		$this->assertWPError( Writes::undo( (int) $row->id, $this->author ), 'Undo refuses it' );
+		$this->assertSame( 'A person\'s own words', get_post_field( 'post_title', $old ), 'the person\'s words stay' );
+		remove_filter( 'wp_revisions_to_keep', $keep );
+	}
+
+	/** The newest saved revision is stored for a draft's and an edit's row only, and a row without it offers no Undo (no backfill). */
+	public function test_the_newest_revision_is_stored_for_drafts_and_edits_and_a_row_without_it_has_no_undo(): void {
+		global $wpdb;
+		list( , , , $rows ) = $this->four_changes();
+		$edit = (string) array_key_first( wp_get_post_revisions( (int) self::writes()[1]->post_id ) );
+		$this->assertNotSame( '', $edit, 'the edit saved a revision' );
+		$this->assertSame( array( '0', $edit, null, null ), array_column( self::writes(), 'newest_rev' ), 'a new draft none; an edit its own revision; images and terms none stored' );
+		$wpdb->update( $wpdb->prefix . 'aiwm_writes', array( 'newest_rev' => null ), array( 'id' => $rows[1] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a row from before the column.
+		$this->assertSame( '', Writes::state( self::writes()[1] ), 'no count, no Undo' );
+		$this->assertWPError( Writes::undo( $rows[1], $this->author ) );
 	}
 
 	/** An edit's undo restores the saved version before it, never an autosave newer than that (Fable). */
@@ -789,7 +947,7 @@ class PublishTest extends WP_UnitTestCase {
 		$dir  = dirname( $meta['file'] );
 		wp_update_attachment_metadata( $img, array_merge( $meta, array( 'file' => $dir . '/pixel-scaled.png', 'original_image' => 'pixel.png', 'sizes' => array( 'large' => array( 'file' => 'pixel-1024x683.png' ) ) ) ) );
 		$page  = $this->draft( $this->other );
-		$state = fn() => Writes::state( self::writes()[2] );
+		$state = fn() => Writes::state( self::writes()[2], true ); // As Undo looks.
 		$this->assertSame( 'undo', $state(), 'nothing uses it yet' );
 		$uses = array(
 			'a scaled size in content' => array( 'post_content', '<img src="/wp-content/uploads/' . $dir . '/pixel-1024x683.png">' ),
@@ -1180,16 +1338,18 @@ class PublishTest extends WP_UnitTestCase {
 	public function test_every_row_says_where_publishing_stands_and_only_its_person_gets_let_it_publish(): void {
 		$g    = $this->closed( $this->author, 'author' );
 		$mine = $this->page_as( $this->author );
-		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet. <details class="aiwm-ask"><summary class="aiwm-text-button">Let it publish</summary><span class="aiwm-ask-text">It can then publish and schedule its own posts under your name, when you ask it to. Each post it publishes is listed under More, with Undo.</span>', $mine, 'asked on the page (#237)' );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Publishing is off. <details class="aiwm-ask"><summary class="aiwm-text-button">Let it publish</summary><span class="aiwm-ask-text">It can then publish and schedule its own posts under your name, when you ask it to. Each post it publishes is listed under More, with Undo.</span>', $mine, 'asked on the page (#237)' );
 		$this->assertStringContainsString( 'value="aiwm_open_publishing"', $mine );
+		$this->assertMatchesRegularExpression( '#value="aiwm_open_publishing"(?:(?!</details>|<details).)*?<a class="aiwm-cancel" href="[^"]*app=[a-z]+[^"]*">Cancel</a></details>#s', $mine, 'Let it publish ends in Cancel back to its pill (#323)' );
 		$theirs = $this->page_as( $this->admin );
-		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet. Only ' . esc_html( get_userdata( $this->author )->display_name ) . ' can let it publish.</span>', $theirs, 'someone else\'s app says who can (#208)' );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Publishing is off. Only ' . esc_html( get_userdata( $this->author )->display_name ) . ' can let it publish.</span>', $theirs, 'someone else\'s app says who can (#208)' );
 		$this->assertStringNotContainsString( 'value="aiwm_open_publishing"', $theirs );
 
 		$this->let_it_publish_as( $this->author, $g );
 		$open = $this->page_as( $this->author );
 		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can publish. <details class="aiwm-ask"><summary class="aiwm-text-button">Stop publishing</summary><span class="aiwm-ask-text">It goes back to leaving drafts. Posts it already published or scheduled stay as they are; undo them under More.</span>', $open, 'open: a way back, asked on the page (#237)' );
 		$this->assertStringNotContainsString( 'value="aiwm_open_publishing"', $open, 'open: nothing to open' );
+		$this->assertMatchesRegularExpression( '#value="aiwm_close_publishing"(?:(?!</details>|<details).)*?<a class="aiwm-cancel" href="[^"]*app=[a-z]+[^"]*">Cancel</a></details>#s', $open, 'Stop publishing ends in Cancel back to its pill (#323)' );
 		// Stop publishing: its own person, or an administrator who sees the row; nobody else (#237).
 		$stop = function ( int $user ) use ( $g ): string {
 			try {
@@ -1209,7 +1369,7 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertNull( self::publish_on( $g ), 'an administrator closed it' );
 		$this->let_it_publish_as( $this->author, $g );
 		$this->set_role_as( $this->author, $g, 'drafts' );
-		$this->assertStringContainsString( '<span class="description aiwm-publishing">Can&#039;t publish yet.</span>', $this->page_as( $this->author ) );
+		$this->assertStringContainsString( '<span class="description aiwm-publishing">Publishing is off.</span>', $this->page_as( $this->author ) );
 
 		$this->closed( $this->other, 'author' );
 		$this->switch_feature( 'publish', false );

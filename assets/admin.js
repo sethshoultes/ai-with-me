@@ -20,15 +20,11 @@
 		root.querySelectorAll( '[data-app]' ).forEach( function ( el ) {
 			el.hidden = el.getAttribute( 'data-app' ) !== app;
 		} );
+		root.querySelectorAll( 'details.aiwm-appsteps' ).forEach( function ( d ) { // Picking an app opens its steps (#362).
+			d.open = true;
+		} );
 		root.querySelectorAll( '[data-aiwm-name]' ).forEach( function ( el ) {
 			el.textContent = button.getAttribute( 'data-aiwm-label' );
-		} );
-		// What the picked app's steps page has ready to copy: its Client ID too when the card has one for it (#276).
-		var hasId = Array.prototype.some.call( root.querySelectorAll( '.aiwm-client-id' ), function ( el ) {
-			return el.getAttribute( 'data-app' ) === app;
-		} );
-		root.querySelectorAll( '[data-aiwm-copyable]' ).forEach( function ( el ) {
-			el.textContent = el.getAttribute( hasId ? 'data-with-id' : 'data-plain' );
 		} );
 	}
 
@@ -187,4 +183,14 @@
 		}
 		open.open = ! open.open;
 	} );
+
+	// An ask or a disconnect that opens puts focus on its first field: a note's Edit on its text, an ask with only a
+	// button on that button, so the next key acts on it and its ring shows; the clipped summary would otherwise hold
+	// focus unseen (#378). toggle doesn't bubble, so it is caught on the way down.
+	document.addEventListener( 'toggle', function ( e ) {
+		var d = e.target, field = d.open && d.matches && d.matches( 'details.aiwm-ask, details.aiwm-confirm' ) && d.querySelector( 'textarea, input:not([type="hidden"]), select, button[type="submit"]' );
+		if ( field ) {
+			field.focus();
+		}
+	}, true );
 }() );

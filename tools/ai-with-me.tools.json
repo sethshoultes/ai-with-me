@@ -360,7 +360,7 @@
 			"name": "ai-with-me/create-post",
 			"feature": "drafts",
 			"label": "Create draft post",
-			"description": "Creates a new draft post from Markdown. It is never published: the result has an edit_link and a preview_link, and the person publishes it in WordPress.",
+			"description": "Creates a new draft post from Markdown. It is never published: the result has an edit_link and a preview_link, and the person publishes it in WordPress. Unless featured_image is false, the site's own AI key (Settings → Connectors) also makes a featured image with alt text from the title and excerpt, which can take a while (a few an hour per person); the result's featured_image is the image's id with featured_image_alt its alt text, or null with featured_image_note saying why there is none. The draft is saved either way.",
 			"input_schema": {
 				"type": "object",
 				"additionalProperties": false,
@@ -373,6 +373,10 @@
 					},
 					"excerpt": {
 						"type": "string"
+					},
+					"featured_image": {
+						"type": "boolean",
+						"default": true
 					}
 				},
 				"required": [
@@ -447,6 +451,18 @@
 					"featured_image": {
 						"type": [
 							"integer",
+							"null"
+						]
+					},
+					"featured_image_alt": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"featured_image_note": {
+						"type": [
+							"string",
 							"null"
 						]
 					},

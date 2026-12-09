@@ -5,7 +5,10 @@
  * @package AIWithMe
  */
 
+use AIWithMe\Abilities\FeaturedImage;
+use AIWithMe\Abilities\SiteAi;
 use AIWithMe\Abilities\Terms;
+use AIWithMe\OAuth\RateLimit;
 use AIWithMe\Abilities\Write;
 
 class WriteAbilitiesTest extends WP_UnitTestCase {
@@ -741,5 +744,208 @@ class WriteAbilitiesTest extends WP_UnitTestCase {
 			$this->assertFalse( wp_has_ability( 'ai-with-me/' . $n ) );
 		}
 		$this->assertSame( 'ai-with-me-publish', wp_get_ability( 'ai-with-me/publish-post' )->get_category() );
+	}
+
+	// #364: a new draft's featured image and alt text, from the site's own AI key (Settings → Connectors).
+
+	public function tear_down(): void {
+		delete_option( Aiwm_Test_Ai_Provider::SETTING );
+		Aiwm_Test_Ai_Provider::$mode    = 'image';
+		Aiwm_Test_Ai_Provider::$prompts = array();
+		Aiwm_Test_Ai_Provider::$alt     = Aiwm_Test_Ai_Provider::ALT;
+		Aiwm_Test_Ai_Provider::$status  = 401;
+		delete_option( Aiwm_Test_Ai_Provider_Two::SETTING );
+		Aiwm_Test_Ai_Provider_Two::$mode   = 'image';
+		Aiwm_Test_Ai_Provider_Two::$status = 401;
+		parent::tear_down();
+	}
+
+	public function test_with_two_providers_the_first_that_makes_the_image_is_the_only_one_asked(): void {
+		update_option( Aiwm_Test_Ai_Provider_Two::SETTING, 'not-a-real-key-either' );
+		$r = $this->create_with_ai( true );
+		$this->assertSame( substr( Aiwm_Test_Ai_Provider::ALT, 1, 123 ), $r['featured_image_alt'], 'from the first' );
+		$this->assertSame( array( 'aiwm-test text', 'aiwm-test image' ), array_map( static fn( $p ) => strstr( $p, ':', true ), Aiwm_Test_Ai_Provider::$prompts ), 'the second never asked' );
+	}
+
+	public function test_a_refusing_provider_hands_over_to_the_next_connected_one(): void {
+		update_option( Aiwm_Test_Ai_Provider_Two::SETTING, 'not-a-real-key-either' );
+		self::ai_images_used( 0 );
+		list( Aiwm_Test_Ai_Provider::$mode, Aiwm_Test_Ai_Provider::$status ) = array( 'error', 429 ); // Its image refused: quota.
+		$r = $this->create_with_ai( true );
+		$this->assertSame( array( 'aiwm-test' => 'AIWM Test AI', 'aiwm-test-two' => 'AIWM Test AI Two' ), SiteAi::connected(), 'both, by the id using_provider() takes, in Connectors\' order' );
+		$this->assertIsInt( $r['featured_image'], 'the second made it' );
+		$this->assertNull( $r['featured_image_note'] );
+		$this->assertSame( 'A blue garage door, from the second provider.', $r['featured_image_alt'], 'the alt text from the same provider as the image' );
+		$this->assertSame( array( 'aiwm-test text', 'aiwm-test image', 'aiwm-test-two text', 'aiwm-test-two image' ), array_map( static fn( $p ) => strstr( $p, ':', true ), Aiwm_Test_Ai_Provider::$prompts ) );
+		$this->assertSame( 1, self::ai_images_counted(), 'one attempt for the draft, however many providers it tried' );
+
+		Aiwm_Test_Ai_Provider::$prompts = array();
+		Aiwm_Test_Ai_Provider::$mode    = 'text-only'; // Listed first, and it cannot make images.
+		$r                              = $this->create_with_ai( true );
+		$this->assertSame( 'A blue garage door, from the second provider.', $r['featured_image_alt'], 'the second made it' );
+		$this->assertSame( array( 'aiwm-test-two text', 'aiwm-test-two image' ), array_map( static fn( $p ) => strstr( $p, ':', true ), Aiwm_Test_Ai_Provider::$prompts ), 'skipped, with nothing sent to it' );
+		list( Aiwm_Test_Ai_Provider::$mode, Aiwm_Test_Ai_Provider::$status ) = array( 'error', 429 );
+		$this->assertSame( 2, self::ai_images_counted() );
+
+		Aiwm_Test_Ai_Provider::$prompts = array();
+		list( Aiwm_Test_Ai_Provider_Two::$mode, Aiwm_Test_Ai_Provider_Two::$status ) = array( 'text-error', 404 ); // Its alt text refused: model retired.
+		$r = $this->create_with_ai( true );
+		$this->assertNull( $r['featured_image'] );
+		$this->assertSame( 'No featured image: your AI provider couldn\'t find the model it was asked to use.', $r['featured_image_note'], 'the last provider\'s reason' );
+		$this->assertSame( array( 'aiwm-test text', 'aiwm-test image', 'aiwm-test-two text' ), array_map( static fn( $p ) => strstr( $p, ':', true ), Aiwm_Test_Ai_Provider::$prompts ) );
+		$this->assertSame( 3, self::ai_images_counted() );
+
+		Aiwm_Test_Ai_Provider_Two::$mode = 'text-only'; // Cannot make images: never asked.
+		Aiwm_Test_Ai_Provider::$prompts  = array();
+		$this->assertSame( 'No featured image: your AI provider says this key\'s quota or rate limit is used up.', $this->create_with_ai( true )['featured_image_note'] );
+		$this->assertSame( array( 'aiwm-test text', 'aiwm-test image' ), array_map( static fn( $p ) => strstr( $p, ':', true ), Aiwm_Test_Ai_Provider::$prompts ) );
+	}
+
+	public function test_alt_text_is_cut_only_between_words(): void {
+		$word125 = str_repeat( 'abcd ', 24 ) . 'abcd'; // 124 characters, ending on a word.
+		foreach ( array(
+			'fits as it is'          => array( 'Short alt.', 'Short alt.' ),
+			'125 exactly'            => array( $word125 . 'e', $word125 . 'e' ),
+			'a space at 126'         => array( $word125 . 'e more', $word125 . 'e' ),
+			'mid-word at 125'        => array( $word125 . 'ef more', rtrim( str_repeat( 'abcd ', 24 ) ) ),
+			'a comma before the cut' => array( str_repeat( 'abcd ', 24 ) . 'abc, defghij', str_repeat( 'abcd ', 24 ) . 'abc' ),
+			'multibyte'              => array( str_repeat( 'éé ', 41 ) . 'éé more', rtrim( str_repeat( 'éé ', 41 ) ) . ' éé' ),
+		) as $case => list( $said, $kept ) ) {
+			Aiwm_Test_Ai_Provider::$alt = $said;
+			$this->assertSame( $kept, $this->create_with_ai( true )['featured_image_alt'], $case );
+		}
+	}
+
+	/** Creates a draft through the ability, with the test provider's key connected in Settings → Connectors or not. */
+	private function create_with_ai( bool $connected, array $input = array() ) {
+		$this->assertTrue( class_exists( 'Aiwm_Test_Ai_Provider' ), 'this WordPress has core\'s AI client' );
+		if ( $connected ) {
+			update_option( Aiwm_Test_Ai_Provider::SETTING, 'not-a-real-key' );
+		}
+		return $this->run_ability(
+			'create-post',
+			$input + array(
+				'title'    => 'Our new garage door',
+				'excerpt'  => 'Why we chose a red one.',
+				'markdown' => 'It is red.',
+			)
+		);
+	}
+
+	public function test_a_connected_ai_makes_the_drafts_featured_image_and_alt_text(): void {
+		$this->assertSame( array(), SiteAi::connected(), 'no key: none connected' );
+		$r = $this->create_with_ai( true );
+		$this->assertSame( array( 'aiwm-test' => 'AIWM Test AI' ), SiteAi::connected(), 'a key: Connectors names the provider, by its id' );
+		$this->assertNotWPError( $r );
+		$this->assertSame( 'draft', get_post_status( $r['id'] ), 'still a draft' );
+		$img = $r['featured_image'];
+		$this->assertIsInt( $img, 'the id, as every tool gives featured_image' );
+		$this->assertNull( $r['featured_image_note'] );
+		$this->assertSame( $img, get_post_thumbnail_id( $r['id'] ), 'set as the featured image' );
+		$this->assertSame( $r['id'], wp_get_post_parent_id( $img ), 'attached to the draft' );
+		$this->assertSame( 'A red garage door at dawn, seen from the driveway, with a long alt text that runs well past the one hundred and twenty five', $r['featured_image_alt'], 'one sentence, its quotes gone, cut at the last word within 125 characters' );
+		$this->assertSame( $r['featured_image_alt'], get_post_meta( $img, '_wp_attachment_image_alt', true ) );
+		$this->assertSame( (string) $img, get_post_meta( $r['id'], FeaturedImage::META, true ), 'recorded, so Undo knows the image it made' );
+		$this->assertCount( 2, Aiwm_Test_Ai_Provider::$prompts, 'one alt text, one image' );
+		$this->assertStringContainsString( 'titled "Our new garage door". The post: Why we chose a red one. No words, letters or logos', Aiwm_Test_Ai_Provider::$prompts[1] );
+		$this->assertStringEndsWith( '(landscape)', Aiwm_Test_Ai_Provider::$prompts[1] );
+	}
+
+	/** @dataProvider no_image_cases */
+	public function test_without_an_image_the_draft_is_saved_and_the_reply_says_why( string $case, string $note, int $prompts ): void {
+		$connected = 'no key' !== $case;
+		$input     = array();
+		match ( $case ) {
+			'no AI support'  => add_filter( 'wp_supports_ai', '__return_false' ),
+			'text only'      => Aiwm_Test_Ai_Provider::$mode = 'text-only',
+			'provider error' => Aiwm_Test_Ai_Provider::$mode = 'error',
+			'quota'          => list( Aiwm_Test_Ai_Provider::$mode, Aiwm_Test_Ai_Provider::$status ) = array( 'error', 429 ), // The image refused: quota exceeded.
+			'no model'       => list( Aiwm_Test_Ai_Provider::$mode, Aiwm_Test_Ai_Provider::$status ) = array( 'text-error', 404 ), // The alt text refused: model retired.
+			'not asked'    => $input = array( 'featured_image' => false ),
+			'no uploads'     => wp_set_current_user( self::factory()->user->create( array( 'role' => 'contributor' ) ) ),
+			'save fails'     => add_filter( 'update_post_metadata', $no_thumb = static fn( $skip, $id, $key ) => '_thumbnail_id' === $key ? false : $skip, 10, 3 ), // Stored, then the featured image cannot be set.
+			default          => null,
+		};
+		$before = wp_count_posts( 'attachment' )->inherit;
+		$r      = $this->create_with_ai( $connected, $input );
+		remove_filter( 'wp_supports_ai', '__return_false' );
+		remove_filter( 'update_post_metadata', $no_thumb ?? '__return_null' );
+		$this->assertSame( array(), get_children( array( 'post_parent' => $r['id'], 'post_type' => 'attachment' ) ), 'no image left behind' );
+		$this->assertNotWPError( $r );
+		$this->assertSame( 'draft', get_post_status( $r['id'] ), 'the draft is never lost' );
+		$this->assertNull( $r['featured_image'] );
+		$this->assertNull( $r['featured_image_alt'] );
+		$this->assertSame( $note, $r['featured_image_note'] );
+		$this->assertStringNotContainsString( 'sk-test', wp_json_encode( $r ), 'never the provider\'s own words' );
+		$this->assertSame( 0, get_post_thumbnail_id( $r['id'] ) );
+		$this->assertSame( '', get_post_meta( $r['id'], FeaturedImage::META, true ) );
+		$this->assertSame( $before, wp_count_posts( 'attachment' )->inherit, 'no image saved' );
+		$this->assertCount( $prompts, Aiwm_Test_Ai_Provider::$prompts, 'nothing sent to the AI that the reason rules out' );
+	}
+
+	public static function no_image_cases(): array {
+		return array(
+			'no key'         => array( 'no key', 'No featured image: no AI provider is connected in Settings → Connectors.', 0 ),
+			'no AI support'  => array( 'no AI support', 'No featured image: this WordPress has no AI support.', 0 ),
+			'text only'      => array( 'text only', 'No featured image: the AI provider connected in Settings → Connectors cannot make images.', 0 ),
+			'provider error' => array( 'provider error', 'No featured image: the AI provider refused the request.', 2 ),
+			'quota'          => array( 'quota', 'No featured image: your AI provider says this key\'s quota or rate limit is used up.', 2 ),
+			'no model'       => array( 'no model', 'No featured image: your AI provider couldn\'t find the model it was asked to use.', 1 ),
+			'not asked'      => array( 'not asked', 'No featured image: none was asked for.', 0 ),
+			'no uploads'     => array( 'no uploads', 'No featured image: you may not add images to the Media Library.', 0 ),
+			'save fails'     => array( 'save fails', 'No featured image: it could not be saved.', 2 ),
+		);
+	}
+
+	/**
+	 * Sets the current person's AI image count to $n in this hour's window and the next one. RateLimit reads time() and
+	 * offers no clock to pin, so both windows are seeded: a test that crosses the hour reads the same count either side.
+	 */
+	private static function ai_images_used( int $n ): void {
+		foreach ( self::ai_image_windows() as $option ) {
+			update_option( $option, (string) $n, false );
+		}
+	}
+
+	/** The current person's AI image count, after ai_images_used() seeded both windows: the larger of the two. */
+	private static function ai_images_counted(): int {
+		global $wpdb;
+		return max( array_map( static fn( $o ) => (int) $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $o ) ), self::ai_image_windows() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/** The current person's ai_image counter rows, this hour's window and the next one's. */
+	private static function ai_image_windows(): array {
+		list( , $window ) = RateLimit::LIMITS['ai_image'];
+		$now              = ( new ReflectionMethod( RateLimit::class, 'option' ) )->invoke( null, 'ai_image', (string) get_current_user_id(), $window );
+		$cut              = strrpos( $now, '_' ) + 1;
+		return array( $now, substr( $now, 0, $cut ) . ( (int) substr( $now, $cut ) + $window ) );
+	}
+
+	public function test_after_this_hours_ai_images_the_next_draft_has_none_and_says_so(): void {
+		list( $max ) = RateLimit::LIMITS['ai_image'];
+		$this->assertSame( 10, $max );
+		self::ai_images_used( $max - 1 );
+		$this->create_with_ai( true, array( 'featured_image' => false ) );
+		Aiwm_Test_Ai_Provider::$mode = 'text-only';
+		$this->create_with_ai( true );
+		Aiwm_Test_Ai_Provider::$mode = 'image';
+		$this->assertSame( array(), Aiwm_Test_Ai_Provider::$prompts );
+		$this->assertIsInt( $this->create_with_ai( true )['featured_image'], 'the 10th gets one: the two refused before any AI call were not counted' );
+		self::ai_images_used( $max );
+		$r = $this->create_with_ai( true );
+		$this->assertSame( 'draft', get_post_status( $r['id'] ), 'the 11th draft is still saved' );
+		$this->assertNull( $r['featured_image'] );
+		$this->assertSame( 'No featured image: this hour\'s limit of 10 AI images is used up. Try again later.', $r['featured_image_note'] );
+		$this->assertCount( 2, Aiwm_Test_Ai_Provider::$prompts, 'nothing sent to the AI over the limit' );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$this->assertIsInt( $this->create_with_ai( true )['featured_image'], 'per person: another person still gets one' );
+	}
+
+	public function test_featured_image_must_be_true_or_false_and_nothing_is_made(): void {
+		$before = wp_count_posts()->draft;
+		$r      = $this->create_with_ai( true, array( 'featured_image' => 'yes' ) );
+		$this->assertWPError( $r );
+		$this->assertSame( $before, wp_count_posts()->draft );
+		$this->assertSame( array(), Aiwm_Test_Ai_Provider::$prompts );
 	}
 }

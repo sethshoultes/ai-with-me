@@ -20,6 +20,12 @@ tests_add_filter(
 		// The plugin requires the MCP Adapter, so it loads first, as WordPress would load an active dependency.
 		require WP_PLUGIN_DIR . '/mcp-adapter/mcp-adapter.php';
 		require dirname( __DIR__ ) . '/ai-with-me.php';
+		// Two test AI providers in core's AI client, registered before init as provider plugins are, so Connectors lists them (#364).
+		if ( class_exists( 'WordPress\AiClient\AiClient' ) ) {
+			require __DIR__ . '/Support/TestAiProvider.php';
+			WordPress\AiClient\AiClient::defaultRegistry()->registerProvider( Aiwm_Test_Ai_Provider::class );
+			WordPress\AiClient\AiClient::defaultRegistry()->registerProvider( Aiwm_Test_Ai_Provider_Two::class );
+		}
 	}
 );
 

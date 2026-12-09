@@ -17,9 +17,11 @@ final class RateLimit {
 	 * Name => [most allowed, window in seconds]. Bearer tokens and codes are never limited, so a valid one is never refused.
 	 * `register` and `cimd_fetch` count per IP bucket, `cimd_fetch_site` once for the site, `cimd_fetch_user` per
 	 * signed-in user, `secret_fail` per `client_id|bucket`, counting wrong client_secret_post secrets only, and
-	 * `setting_change` once for the site, counting an app's settings changes and never a person's undo (#177).
+	 * `setting_change` once for the site, counting an app's settings changes and never a person's undo (#177), and
+	 * `ai_image` per signed-in user: each draft's featured image spends the site owner's own AI credit (#364).
 	 */
 	public const LIMITS = array(
+		'ai_image'        => array( 10, 3600 ),
 		'register'        => array( 60, 3600 ),
 		'cimd_fetch'      => array( 10, 600 ),
 		'cimd_fetch_site' => array( 100, 3600 ),

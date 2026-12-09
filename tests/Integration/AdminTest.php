@@ -122,9 +122,47 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'ai-with-me/site-info' ), $row['abilities'] );
 
 		$page = $this->page_as( $this->author );
-		$this->assertStringContainsString( 'data-aiwm-label="Muse">Muse<span class="aiwm-muted"> (connected)</span></a>', $page );
+		$this->assertStringContainsString( 'data-aiwm-label="Muse" data-connected>Muse<span class="screen-reader-text"> (connected)</span></a>', $page );
 		$this->assertStringContainsString( 'data-aiwm-label="Claude">Claude</a>', $page, 'an author never sees someone else\'s connection' );
 		$this->assertStringNotContainsString( '<div class="aiwm-conn" data-app="claude"', $page );
+	}
+
+	/**
+	 * #362: Your AI apps leads with one copy-this prompt naming this site's MCP address, with Copy and which apps add
+	 * themselves, then the app pills (a connected one's green dot) in view. Only the steps, address, Client ID and QR fold
+	 * under "Step by step for each app", open when an app is asked for; a connection's block stays outside the fold.
+	 */
+	public function test_the_prompt_and_pills_lead_and_the_steps_fold_below_as_the_hosted_home(): void {
+		$prompt = 'Connect yourself to AI With Me on my WordPress site, at ' . Server::url() . '. If you can add an MCP connector yourself, add it now and sign me in. If you can\'t, tell me the exact steps for this app, one at a time, and wait for me after each.';
+		$page   = $this->menu_page( $this->other );
+		$this->assertStringContainsString( '<p class="aiwm-prompt-lead">The easy way: copy this to your AI app</p><div class="aiwm-address aiwm-prompt"><p class="aiwm-address-text" id="aiwm-prompt" aria-label="The easy way: copy this to your AI app">' . esc_html( $prompt ) . '</p><button type="button" class="aiwm-primary" data-aiwm-copy="' . esc_attr( $prompt ) . '" data-aiwm-copied="Copied" aria-label="Copy the prompt">Copy</button></div>', $page, 'the prompt names this site\'s own address, with one Copy' );
+		$box = (string) strstr( $page, '<section id="aiwm-apps"' );
+		$this->assertStringContainsString( '>' . esc_html( $prompt ) . '</p>', $box, 'the whole prompt is on the page as text, read in any browser before it is copied' );
+		$this->assertStringContainsString( 'data-aiwm-copy="' . esc_attr( $prompt ) . '" data-aiwm-copied="Copied" aria-label="Copy the prompt"', $box, 'and Copy copies exactly that' );
+		$this->assertStringNotContainsString( '<textarea', $box, 'no box that cuts it off where field-sizing is not supported' );
+		$this->assertStringContainsString( '<p class="aiwm-muted">ChatGPT, Claude, Gemini and Grok walk you through the steps. Claude Code, Codex and Muse add it for you.</p>', $box, 'the line under the prompt says what each app does' );
+		$this->assertStringNotContainsString( 'a connector themselves', $box, 'never what an app cannot do' );
+		$at = array_map( fn( string $s ): int => (int) strpos( $page, $s ), array( 'id="aiwm-prompt"', 'data-aiwm-pick="chatgpt"', '<details class="aiwm-appsteps">' ) );
+		$this->assertSame( $at, array_values( array_unique( $at ) ) );
+		$this->assertTrue( $at[0] < $at[1] && $at[1] < $at[2], 'the prompt, then the pills, then the fold' );
+		$fold = (string) strstr( substr( $page, $at[2] ), '</div></details>', true ); // It holds Learn more's own details.
+		$this->assertStringStartsWith( '<details class="aiwm-appsteps"><summary>Step by step for each app</summary>', $fold, 'nothing asked or connected: folded' );
+		$this->assertStringNotContainsString( 'data-aiwm-pick=', $fold, 'the pills stay in view (the lead\'s ruling)' );
+		foreach ( array( '<ol class="aiwm-steps" data-app="claude"', 'id="aiwm-addr"', '<div class="aiwm-qr" data-app="claude"' ) as $part ) {
+			$this->assertStringContainsString( $part, $fold, 'the steps, address and QR are in the fold' );
+		}
+		$note = (int) strpos( $fold, 'class="aiwm-step-note" data-app="claude"' );
+		$this->assertTrue( $note > 0 && $note < (int) strpos( $fold, '<ol class="aiwm-steps" data-app="claude"' ), 'an app\'s note comes before its steps' );
+		$this->assertTrue( strpos( $fold, '<div class="aiwm-connect-main">' ) < strpos( $fold, '<div class="aiwm-qr-slot">' ), 'the QR code sits beside the steps, after them in the grid' );
+		$_GET['app'] = 'grok';
+		$asked       = $this->menu_page( $this->other );
+		unset( $_GET['app'] );
+		$this->assertStringContainsString( '<details class="aiwm-appsteps" open>', $asked, 'an app asked for opens the fold' );
+		$this->grant( $this->other, 'Muse' );
+		$mine = $this->menu_page( $this->other );
+		$this->assertStringContainsString( '<details class="aiwm-appsteps" open>', $mine, 'a connected app opens the fold, so its pill and controls show' );
+		$this->assertStringContainsString( 'data-aiwm-label="Muse" data-connected>Muse', $mine, 'a connected pill, with its dot' );
+		$this->assertStringContainsString( '</details><div class="aiwm-conn" data-app="muse">', $mine, 'its controls sit below the fold, never in it' );
 	}
 
 	public function test_author_cannot_disconnect_someone_elses(): void {
@@ -662,9 +700,9 @@ class AdminTest extends WP_UnitTestCase {
 			$this->assertStringNotContainsString( 'tab=connect', $html, 'nothing links to a Connect tab' );
 			$this->assertStringNotContainsString( 'Connect an AI app', $html );
 		}
-		$this->assertStringContainsString( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">Your AI apps</h2><p>Pick your app. It connects as whoever signs in on the Allow screen.</p>', $page );
+		$this->assertStringContainsString( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">Your AI apps</h2><p>Copy this, or pick your app for its steps. It connects as whoever signs in on the Allow screen.</p>', $page );
 		foreach ( Steps::apps() as $slug => $app ) {
-			$this->assertMatchesRegularExpression( '#<a role="tab" class="aiwm-pill" href="' . preg_quote( esc_url( Menu::pill_url( $slug ) ), '#' ) . '"[^>]*data-aiwm-pick="' . $slug . '"[^>]*>' . preg_quote( esc_html( $app['name'] ), '#' ) . '(<span class="aiwm-muted"> \(connected\)</span>)?</a>#', $page );
+			$this->assertMatchesRegularExpression( '#<a role="tab" class="aiwm-pill" href="' . preg_quote( esc_url( Menu::pill_url( $slug ) ), '#' ) . '"[^>]*data-aiwm-pick="' . $slug . '"[^>]*>' . preg_quote( esc_html( $app['name'] ), '#' ) . '(<span class="screen-reader-text"> \(connected\)</span>)?</a>#', $page );
 			foreach ( $app['steps'] as $step ) {
 				$this->assertStringContainsString( '<li>' . Steps::step( $step ) . '</li>', $page );
 			}
@@ -672,10 +710,10 @@ class AdminTest extends WP_UnitTestCase {
 		}
 		$this->assertStringContainsString( '<li>' . esc_html( 'In your terminal run: claude mcp add --transport http aiwm ' . Server::url() ) . '</li>', $page );
 		$this->assertStringContainsString( '<p class="aiwm-address-text" id="aiwm-addr" aria-label="Connector address">' . esc_html( Server::url() ) . '</p>', $page, 'the whole address, as text that wraps' );
-		$this->assertMatchesRegularExpression( '#<button type="button" class="aiwm-primary" data-aiwm-copy="[^"]+" data-aiwm-copied="Copied">Copy</button>#', $page );
+		$this->assertMatchesRegularExpression( '#<button type="button" class="aiwm-primary" data-aiwm-copy="' . preg_quote( esc_attr( Server::url() ), '#' ) . '" data-aiwm-copied="Copied" aria-label="Copy the address">Copy</button>#', $page );
 		$this->assertSame( count( Steps::apps() ), substr_count( $page, '<svg width="160" height="160"' ) );
 		$this->assertStringContainsString( 'aria-label="QR code that opens this connection on your phone"', $page );
-		$this->assertStringContainsString( 'On your phone? Scan to open the steps for <span data-aiwm-name>Claude</span>, with <span data-aiwm-copyable data-plain="the address" data-with-id="the address and Client ID">the address</span> ready to copy.<details class="aiwm-learn"><summary>Learn more</summary><p>ChatGPT, Claude, Gemini and Grok add connectors on the web first, then they work on the phone.</p></details>', $page, 'the caption names the chosen app and what its steps page has ready to copy, which the picker rewrites (#276)' );
+		$this->assertStringContainsString( '<div class="aiwm-qr-caption">On your phone? Scan to open these steps.</div>', $page, 'the hosted Home\'s caption, word for word (#362)' );
 		$this->assertSame( count( Steps::apps() ), substr_count( $page, 'class="aiwm-qr-caption"' ), 'one caption with each code' );
 		// Each connected app's block, under its pill: its controls, then Reconnect and Disconnect in one row.
 		wp_set_current_user( $this->author ); // The viewer the nonces were made for.
@@ -723,15 +761,35 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '#<div class="aiwm-acts"><details class="aiwm-ask"><summary class="aiwm-reconnect">Reconnect to add [^<]+</summary>.*?</details> <details class="aiwm-confirm"><summary>Disconnect</summary>#s', $block, 'Reconnect and Disconnect share one row' );
 		$wpdb->update( $wpdb->prefix . 'aiwm_grants', array( 'last_used' => '2026-12-05 18:02:00' ), array( 'id' => $g ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$this->assertStringStartsWith( '<p class="aiwm-muted">Last used December 5, 2026</p>', self::block( $this->menu_page( $this->author ), 'claude' ), 'the other direction: once used, the day it last was' );
-		// No disclosure in the box but the asks of its own buttons and Learn more: no folded rows, no triangles.
+		// No disclosure in the box but the asks of its own buttons, Learn more and the steps' one fold (#362): no folded rows.
 		$box = (string) strstr( $page, '<section id="aiwm-apps"' );
 		preg_match_all( '#<details( class="[^"]*")?>#', $box, $d );
-		$this->assertSame( array(), array_diff( array_unique( $d[1] ), array( ' class="aiwm-confirm"', ' class="aiwm-ask"', ' class="aiwm-learn"', ' class="aiwm-learn aiwm-connecting-as"' ) ), 'only the confirm, the plugin\'s own asks and Learn more' );
+		$this->assertSame( array(), array_diff( array_unique( $d[1] ), array( ' class="aiwm-confirm"', ' class="aiwm-ask"', ' class="aiwm-learn"', ' class="aiwm-learn aiwm-connecting-as"', ' class="aiwm-appsteps"' ) ), 'only the confirm, the plugin\'s own asks, Learn more and the steps fold' );
+		$this->assertSame( 1, substr_count( $box, '<details class="aiwm-appsteps"' ), 'one fold, the steps\'' );
 		$this->assertSame( 1, substr_count( $box, '<details class="aiwm-confirm">' ), 'Disconnect\'s confirm, once' );
 		$this->assertStringNotContainsString( 'aiwm-fold', $box );
 		$css = (string) file_get_contents( dirname( AIWM_FILE ) . '/assets/admin.css' );
 		$this->assertStringContainsString( '.aiwm details.aiwm-confirm > summary::-webkit-details-marker { display: none; }', $css, 'no triangle' );
 		$this->assertMatchesRegularExpression( '#\.aiwm details\.aiwm-confirm > summary \{[^}]*list-style: none;[^}]*border: 1px solid \#B32D2E;#', $css, 'a red outline button' );
+		// #323: each ask is the same kind of button, with a Cancel back to this pill; Learn more is a quiet link; every control is 44px at 390.
+		$asks = explode( '<details class="aiwm-ask">', $box );
+		array_shift( $asks ); // what comes before the first ask.
+		$this->assertNotEmpty( $asks, 'the box has asks' );
+		foreach ( $asks as $ask ) {
+			$this->assertStringContainsString( '<a class="aiwm-cancel" href="' . $back . '">Cancel</a></details>', substr( $ask, 0, (int) strpos( $ask, '</details>' ) + 10 ), 'each ask ends in Cancel back to the same pill' );
+		}
+		foreach ( array( 'aiwm-ask', 'aiwm-learn' ) as $name ) {
+			$this->assertStringContainsString( '.aiwm details.' . $name . ' > summary::-webkit-details-marker { display: none; }', $css, $name . ': no marker' );
+			$this->assertMatchesRegularExpression( '#\.aiwm details\.' . $name . ' > summary \{[^}]*list-style: none;#', $css, $name . ': no list marker' );
+		}
+		$this->assertStringNotContainsString( 'aiwm-ask[open] > summary::after', $css, 'Cancel closes an ask now, so no ×' );
+		$this->assertStringContainsString( '.aiwm details.aiwm-ask[open] { position: relative; display: inline-block; vertical-align: top; max-width: 28rem; }', $css, 'an open ask sits in line with the words before it' );
+		$this->assertStringContainsString( '.aiwm details.aiwm-ask[open] > summary { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }', $css, 'open, the ask says its action once, as the confirm button' );
+		foreach ( array( '.aiwm details.aiwm-ask > summary:focus-visible', '.aiwm a.aiwm-cancel:focus-visible', '.aiwm details.aiwm-learn > summary:focus-visible', '.aiwm .aiwm-ask button[type="submit"]:focus-visible', '.aiwm-publishing:has(details[open])' ) as $focus ) {
+			$this->assertStringContainsString( $focus, $css, 'a keyboard focus ring on ' . $focus );
+		}
+		$this->assertStringContainsString( 'outline: 2px solid #2271B1; outline-offset: 2px;', $css );
+		$this->assertMatchesRegularExpression( '#@media \(max-width: 782px\) \{[^@]*\.aiwm details\.aiwm-ask > summary, [^{]*\.aiwm a\.aiwm-cancel, [^{]*\.aiwm details\.aiwm-learn > summary \{ min-height: 44px; \}#', $css, 'every control 44px at phone width' );
 	}
 
 	/** A date with its time is the site's date and time, in its zone, the zone always named; a connection's day is the site's day. */
@@ -962,7 +1020,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertSame( 2, substr_count( $page, $tag ), 'the tag only on agents\' sign-ins' );
 		$this->assertStringContainsString( 'data-aiwm-label="Claude">Claude</a>', $page, 'Claude\'s pill is not connected' );
 		$this->assertSame( '', self::block( $page, 'claude' ), 'and has no block' );
-		$this->assertStringContainsString( 'data-aiwm-label="Other">Other<span class="aiwm-muted"> (connected)</span></a>', $page );
+		$this->assertStringContainsString( 'data-aiwm-label="Other" data-connected>Other<span class="screen-reader-text"> (connected)</span></a>', $page );
 		$this->assertStringNotContainsString( '<ul', self::block( $page, 'muse' ), 'Muse, one connection: no list' );
 		$this->assertStringContainsString( 'Not used yet · connected ', $other, 'Other\'s are not dated by heading, so each line says its day' );
 		$acts = '<p class="aiwm-muted">Acts as you (' . esc_html( get_userdata( $this->author )->user_login ) . ', Author)</p>';
@@ -979,8 +1037,8 @@ class AdminTest extends WP_UnitTestCase {
 		$a = $this->grant( $this->author, 'Claude' );
 		$b = $this->grant( $this->author, 'Claude' );
 		$block = self::block( $this->menu_page( $this->author ), 'claude' );
-		$this->assertMatchesRegularExpression( '#^<p class="aiwm-muted">Acts as you \([^)]*\)</p><p class="description aiwm-publishing">Can&\#039;t publish yet\.</p><ul class="aiwm-conn-list">#', $block, 'said once, above the list' );
-		$this->assertSame( 1, substr_count( $block, 'publish yet.' ) );
+		$this->assertMatchesRegularExpression( '#^<p class="aiwm-muted">Acts as you \([^)]*\)</p><p class="description aiwm-publishing">Publishing is off\.</p><ul class="aiwm-conn-list">#', $block, 'said once, above the list' );
+		$this->assertSame( 1, substr_count( $block, 'Publishing is off.' ) );
 		$this->assertSame( 2, substr_count( $block, '<span class="description aiwm-publishing"> <details class="aiwm-ask"><summary class="aiwm-text-button">Let it publish</summary>' ), 'each keeps its own button, without the words' );
 		foreach ( array( $a, $b ) as $g ) {
 			$this->assertMatchesRegularExpression( '#value="aiwm_open_publishing"><input type="hidden" name="grant_id" value="' . $g . '">#', $block );
@@ -990,12 +1048,12 @@ class AdminTest extends WP_UnitTestCase {
 		$block = self::block( $this->menu_page( $this->author ), 'claude' );
 		$this->assertStringNotContainsString( '<p class="description aiwm-publishing">', $block );
 		$this->assertSame( 1, substr_count( $block, '<span class="description aiwm-publishing">Can publish. ' ) );
-		$this->assertSame( 1, substr_count( $block, '<span class="description aiwm-publishing">Can&#039;t publish yet. ' ) );
+		$this->assertSame( 1, substr_count( $block, '<span class="description aiwm-publishing">Publishing is off. ' ) );
 		// Both may only leave drafts: the words once, and no item keeps an empty line.
 		Connections::set_role( $a, $this->author, 'drafts' );
 		Connections::set_role( $b, $this->author, 'drafts' );
 		$block = self::block( $this->menu_page( $this->author ), 'claude' );
-		$this->assertStringContainsString( '<p class="description aiwm-publishing">Can&#039;t publish yet.</p><ul', $block );
+		$this->assertStringContainsString( '<p class="description aiwm-publishing">Publishing is off.</p><ul', $block );
 		$this->assertStringNotContainsString( '<span class="description aiwm-publishing">', $block );
 	}
 
@@ -1103,10 +1161,10 @@ class AdminTest extends WP_UnitTestCase {
 		$this->grant( $this->author, 'Claude' );
 		$may     = 'May do: the most this app can do on your site. It saves as soon as you pick. Acts as: an app works as the person who connected it, so it can do only what they can.';
 		$more    = 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app&#039;s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.';
-		$publish = 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Can&#039;t publish yet means its May do doesn&#039;t include publishing, or its switch is off.';
+		$publish = 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Publishing is off means its May do doesn&#039;t include publishing, or its switch is off.';
 		$this->switch_feature( 'publish', true );
 		$page = $this->menu_page( $this->author );
-		$this->assertStringContainsString( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">Your AI apps</h2><p>Pick your app. It connects as whoever signs in on the Allow screen.</p><details class="aiwm-learn"><summary>Learn more</summary><p>' . $may . ' ' . $more . ' ' . $publish . '</p></details></div>', $page, 'one line, the rest behind Learn more (#175 designer)' );
+		$this->assertStringContainsString( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">Your AI apps</h2><p>Copy this, or pick your app for its steps. It connects as whoever signs in on the Allow screen.</p><details class="aiwm-learn"><summary>Learn more</summary><p>' . $may . ' ' . $more . ' ' . $publish . '</p></details></div>', $page, 'one line, the rest behind Learn more (#175 designer)' );
 		$this->assertSame( 1, substr_count( $page, $may ), 'once, not per connection' );
 		$this->assertSame( 1, substr_count( $this->menu_page( $this->admin ), 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off.' ), 'the intro, on Your AI apps' );
 		$this->assertSame( 1, substr_count( $this->menu_page( $this->admin, 'features' ), 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off.' ), 'one story: Features says it in the same words, on its own tab' );
@@ -1221,7 +1279,7 @@ class AdminTest extends WP_UnitTestCase {
 			preg_match_all( '#aria-selected="true" data-aiwm-pick="([a-z-]+)"#', $page, $on );
 			preg_match_all( '#<ol class="aiwm-steps" data-app="([a-z-]+)">#', $page, $steps );
 			preg_match_all( '#<div class="aiwm-(?:qr|conn)" data-app="([a-z-]+)">#', $page, $shown );
-			preg_match_all( '#data-aiwm-label="([^"]+)">[^<]+<span class="aiwm-muted"> \(connected\)</span></a>#', $page, $connected );
+			preg_match_all( '#data-aiwm-label="([^"]+)" data-connected>[^<]+<span class="screen-reader-text"> \(connected\)</span></a>#', $page, $connected );
 			return array( $pills[1], $on[1], $steps[1], $shown[1], $connected[1] );
 		};
 		[ $pills, $on, $steps, $shown, $connected ] = $chosen();
@@ -1256,7 +1314,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '#aria-selected="true" data-aiwm-pick="gemini"#', $page, 'lowercased and cleaned, it is the Gemini pill' );
 		$this->assertStringNotContainsString( 'GEM', $page, 'the sent value is never echoed' );
 		$css = (string) file_get_contents( dirname( AIWM_FILE ) . '/assets/admin.css' );
-		$this->assertStringContainsString( '.aiwm-pill .aiwm-muted { margin-left: .3em; }', $css, '#342: a flex pill drops the space before "(connected)"' );
+		$this->assertStringContainsString( '.aiwm a.aiwm-pill[data-connected]::before { content: ""; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #1D7F45; }', $css, '#362: a connected pill has a green dot' );
 		$js = (string) file_get_contents( dirname( AIWM_FILE ) . '/assets/admin.js' );
 		$this->assertStringContainsString( "e.preventDefault(); // A link pill still works without this script.\n\t\t\tpick( t );", $js, 'with the script, a pill switches in place' );
 		$this->assertStringContainsString( "if ( 'tab' === b.getAttribute( 'role' ) ) {", $js, 'the script keeps aria-selected on the box\'s links' );

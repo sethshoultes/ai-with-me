@@ -426,7 +426,9 @@ final class Connections {
 	public static function handle_write_undo(): void {
 		$id = self::posted_grant(); // The button names a row by this field.
 		check_admin_referer( 'aiwm_write_undo_' . $id );
-		self::finish( Writes::undo( $id, get_current_user_id() ), 'undone', 'writes' ); // Back on the list, open, at the row now Undone.
+		$done = Writes::undo( $id, get_current_user_id() );
+		$use  = is_wp_error( $done ) && 'aiwm_in_use' === $done->get_error_code(); // Not an error page: back on the list, saying which (the designer).
+		self::finish( $use ? (int) $done->get_error_data()['id'] : $done, $use ? 'in_use' : 'undone', 'writes' ); // Back on the list, open, at its row.
 	}
 
 	/** On admin_post_aiwm_note (#356): Save one of the person's own notes with its posted text, or Forget it when none is posted. */
@@ -476,9 +478,9 @@ final class Connections {
 		if ( Features::is_on( 'settings' ) ) {
 			$mine = get_current_user_id() === $row['user_id'];
 			$text = match ( true ) {
-				! $row['admin_app'] => ! user_can( $row['user_id'], 'manage_options' ) ? __( "Can't change settings: only an administrator's own app can.", 'ai-with-me' ) : ( $row['outside'] ? __( "Can't change settings: an agent's own sign-in never can.", 'ai-with-me' ) : __( "Can't change settings: set May do to Administrator.", 'ai-with-me' ) ),
+				! $row['admin_app'] => ! user_can( $row['user_id'], 'manage_options' ) ? __( "Settings changes are off: they're for an administrator's own app.", 'ai-with-me' ) : ( $row['outside'] ? __( "Settings changes are off for an agent's own sign-in.", 'ai-with-me' ) : __( 'Settings changes are off: set May do to Administrator to turn them on.', 'ai-with-me' ) ),
 				$row['settings'] => __( 'Can change settings.', 'ai-with-me' ),
-				$mine => __( "Can't change settings.", 'ai-with-me' ),
+				$mine => __( 'Settings changes are off.', 'ai-with-me' ),
 				/* translators: %s: the person the app acts as. */
 				default => sprintf( __( 'Only %s can let this app change settings.', 'ai-with-me' ), $row['user'] ),
 			};
@@ -486,7 +488,7 @@ final class Connections {
 			if ( $row['settings'] ) {
 				self::button( 'aiwm_close_settings', $row, __( 'Stop', 'ai-with-me' ), 'aiwm-text-button' );
 			} elseif ( $mine && $row['admin_app'] ) {
-				self::button( 'aiwm_open_settings', $row, __( 'Let it change settings', 'ai-with-me' ), 'aiwm-text-button', __( "It can switch AI With Me's own settings off. It can't switch any on, and can't touch publishing, WordPress settings, users, plugins or other apps. Every change is listed under More, with Undo.", 'ai-with-me' ) );
+				self::button( 'aiwm_open_settings', $row, __( 'Let it change settings', 'ai-with-me' ), 'aiwm-text-button', __( "It can switch AI With Me's own settings off. Everything else stays yours: switching settings on, publishing, WordPress settings, users, plugins and other apps. Every change is listed under More, with Undo.", 'ai-with-me' ) );
 			}
 			echo '</span> ';
 		}
@@ -498,7 +500,7 @@ final class Connections {
 		$can    = $row['opens'] && user_can( $row['user_id'], 'publish_posts' );
 		$theirs = $can && ! $row['gate'] && get_current_user_id() !== $row['user_id'];
 		/* translators: %s: the person the app acts as. */
-		return ! Features::is_on( 'publish' ) ? '' : ( $can && $row['gate'] ? __( 'Can publish.', 'ai-with-me' ) : ( $theirs ? sprintf( __( "Can't publish yet. Only %s can let it publish.", 'ai-with-me' ), $row['user'] ) : __( "Can't publish yet.", 'ai-with-me' ) ) );
+		return ! Features::is_on( 'publish' ) ? '' : ( $can && $row['gate'] ? __( 'Can publish.', 'ai-with-me' ) : ( $theirs ? sprintf( __( 'Publishing is off. Only %s can let it publish.', 'ai-with-me' ), $row['user'] ) : __( 'Publishing is off.', 'ai-with-me' ) ) );
 	}
 
 	/** Reconnect (#228): its own person ends this connection, so the app signs in again with the Allow screen; else who can. */
@@ -627,7 +629,7 @@ final class Connections {
 	/**
 	 * A one-button form for an admin-post action on one id, with its nonce. $confirm, when given, is asked on the page first:
 	 * the button opens it, with the real button under it. A browser dialog sent nothing when an AI browser dismissed it (#228).
-	 * Given a box row rather than an id, it also carries the row's pill, so the page comes back to it.
+	 * Given a box row, it carries the row's pill, so the page, and an ask's Cancel link (no script), come back to it.
 	 */
 	public static function button( string $action, int|array $grant, string $label, string $css_class = 'button', string $confirm = '' ): void {
 		$grant_id = is_array( $grant ) ? (int) $grant['grant_id'] : $grant;
@@ -642,7 +644,7 @@ final class Connections {
 			is_array( $grant ) ? self::app_field( $grant ) : '' // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		);
 		wp_nonce_field( $action . '_' . $grant_id );
-		printf( '<button type="submit" class="%s">%s</button></form>%s ', esc_attr( $css_class ), esc_html( $label ), '' === $confirm ? '' : '</details>' );
+		printf( '<button type="submit" class="%s">%s</button></form> %s', esc_attr( $css_class ), esc_html( $label ), '' === $confirm ? '' : '<a class="aiwm-cancel" href="' . esc_url( is_array( $grant ) && ! empty( $grant['pill'] ) ? Menu::pill_url( $grant['pill'] ) : add_query_arg( array() ) ) . '">' . esc_html__( 'Cancel', 'ai-with-me' ) . '</a></details> ' ); // phpcs:ignore WordPress.Security.EscapeOutput -- every part is escaped here.
 	}
 
 	/** The pill a box row's form came from, as a hidden field, so finish() returns to it; '' outside the box. */
@@ -700,6 +702,8 @@ final class Connections {
 			'settings_closed'   => __( 'That app can no longer change settings.', 'ai-with-me' ),
 			'note_saved'        => __( 'Note saved. Every app sees the new text from now on.', 'ai-with-me' ),
 			'note_forgotten'    => __( 'Note forgotten.', 'ai-with-me' ),
+			/* translators: %s: the image's title. */
+			'in_use'            => sprintf( __( '%s is in use on a post, so it was not deleted. Remove it there first.', 'ai-with-me' ), 'attachment' === get_post_type( $n ) && current_user_can( 'read_post', $n ) ? get_the_title( $n ) : __( 'That image', 'ai-with-me' ) ),
 		);
 		if ( ! isset( $messages[ $done ] ) ) {
 			return;
@@ -714,7 +718,7 @@ final class Connections {
 			$text      = sprintf( _n( '%d post it scheduled will still publish.', '%d posts it scheduled will still publish.', $n, 'ai-with-me' ), $n );
 			$scheduled = sprintf( ' %s <a href="%s">%s</a>', esc_html( $text ), esc_url( Menu::url( 'more' ) . '#aiwm-publishes' ), esc_html__( 'Undo them under More.', 'ai-with-me' ) );
 		}
-		printf( '<div class="notice notice-success"><p>%s%s</p></div>', esc_html( $messages[ $done ] ), $scheduled ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped above.
+		printf( '<div class="notice notice-%s"><p>%s%s</p></div>', 'in_use' === $done ? 'warning' : 'success', esc_html( $messages[ $done ] ), $scheduled ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped above.
 	}
 
 	/**
@@ -738,7 +742,7 @@ final class Connections {
 		}
 		$args = array(
 			'page'      => Menu::SLUG,
-			'tab'       => 'features' === $done ? 'features' : ( 'undone' === $done ? 'more' : false ), // Back to its form's tab.
+			'tab'       => 'features' === $done ? 'features' : ( in_array( $done, array( 'undone', 'in_use' ), true ) ? 'more' : false ), // Back to its form's tab.
 			'aiwm_done' => $done,
 		);
 		if ( is_int( $result ) ) {
@@ -749,7 +753,7 @@ final class Connections {
 			$args['app'] = $pill; // Back to the pill the action came from.
 		}
 		$args['all'] = '' === $key ? false : $key; // A list's own action comes back to that list, shown in full.
-		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) . ( '' === $key ? '' : '#aiwm-' . $key . '-list' ) );
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) . ( '' === $key || 'in_use' === $done ? '' : '#aiwm-' . $key . '-list' ) ); // A refusal opens at the top, at its notice (the designer).
 		exit;
 	}
 
