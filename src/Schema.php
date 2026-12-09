@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Schema {
 
-	public const VERSION = 10;
+	public const VERSION = 11;
 
 	/** Back-off after an upgrade that could not finish, so a broken schema is not rebuilt on every request. */
 	private const RETRY_AFTER = 5 * MINUTE_IN_SECONDS;
@@ -99,6 +99,7 @@ final class Schema {
   post_id bigint(20) unsigned NOT NULL,
   action varchar(10) NOT NULL,
   prior longtext NULL,
+  newest_rev bigint(20) unsigned NULL,
   created_at datetime NOT NULL,
   done_at datetime NULL,
   undone_at datetime NULL,

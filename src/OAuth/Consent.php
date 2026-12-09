@@ -382,7 +382,16 @@ final class Consent {
 		);
 		$picked  = Ceiling::preselect( $user_id );
 		if ( '' === (string) get_user_meta( $user_id, Ceiling::DEFAULT_META, true ) && Ceiling::SUGGESTED === $picked ) { // Picked for them: say why (#188, #228).
-			$choices[ $picked ][1] = __( 'Like an Author, the lowest role that publishes. Off until you press “Let it publish” under Your AI apps', 'ai-with-me' );
+			$choices[ $picked ][1] = __( 'Like an Author, the lowest role that publishes', 'ai-with-me' );
+		}
+		$apps       = '<strong>' . esc_html__( 'Your AI apps', 'ai-with-me' ) . '</strong>';
+		$on_its_own = esc_html__( 'It does what you pick here on its own, without asking you each time.', 'ai-with-me' );
+		if ( Ceiling::allows( $user_id, 'author' ) ) { // Let it publish gates only AI With Me's own Publish tools, so it says "own".
+			/* translators: 1: "Let it publish", a button, 2: "Your AI apps", where it is. */
+			$on_its_own .= ' ' . sprintf( esc_html__( 'AI With Me\'s own publishing stays off until you press %1$s under %2$s.', 'ai-with-me' ), '<strong>' . esc_html__( 'Let it publish', 'ai-with-me' ) . '</strong>', $apps );
+			if ( in_array( false, array_column( $features, 'core' ), true ) ) { // An add-on's own tools are not behind Let it publish.
+				$on_its_own .= ' ' . esc_html__( 'Add-on features listed under What it can use can publish as soon as you pick a role that publishes.', 'ai-with-me' );
+			}
 		}
 		$radios = '';
 		foreach ( $choices as $role => $text ) {
@@ -398,9 +407,10 @@ final class Consent {
 			);
 		}
 
-		$can   = '';
-		$core  = false;
-		$notes = false;
+		$can         = '';
+		$core        = false;
+		$notes       = false;
+		$destructive = array();
 		foreach ( $features as $feature ) {
 			$core  = $core || $feature['core'];
 			$notes = $notes || null !== Features::store_fields( $feature['id'] );
@@ -410,22 +420,23 @@ final class Consent {
 				esc_html( sprintf( __( '(from %1$s, %2$s)', 'ai-with-me' ), $feature['plugin_name'], $feature['slug'] ) )
 			);
 			// A destructive tool is described in core's words, from its annotation, never in the feature's.
-			$warnings = '';
 			foreach ( $feature['tools'] as $tool ) {
 				if ( true === $tool['annotations']['destructive'] ) {
-					/* translators: %s: tool name as shown to people. */
-					$warnings .= '<li class="destructive">' . esc_html( sprintf( __( '%s can change or remove what is already on this site.', 'ai-with-me' ), $tool['label'] ) ) . '</li>';
+					$destructive[] = $tool['label'];
 				}
 			}
-			$can .= sprintf(
-				'<li><strong>%s</strong>: %s%s%s</li>',
-				esc_html( $feature['label'] ),
-				esc_html( $feature['consent'] ),
-				$from,
-				'' === $warnings ? '' : '<ul>' . $warnings . '</ul>'
-			);
+			$can .= sprintf( '<li><strong>%s</strong>: %s%s</li>', esc_html( $feature['label'] ), esc_html( $feature['consent'] ), $from );
 		}
-		$can = '' === $can
+		// Said above the buttons, out of the closed details, as the warning is: the lines to read before pressing Allow.
+		$before_allow = array() === $destructive ? '' : '<p class="destructive">' . esc_html(
+			sprintf(
+				/* translators: %s: the tools' names, as a list. */
+				_n( 'This can change or remove what is already on your site: %s.', 'These can change or remove what is already on your site: %s.', count( array_unique( $destructive ) ), 'ai-with-me' ),
+				wp_sprintf( '%l', array_values( array_unique( $destructive ) ) )
+			)
+		) . '</p>';
+		$before_allow .= '<p class="warn">' . esc_html__( 'Only allow this if you just started connecting an AI app yourself.', 'ai-with-me' ) . '</p>';
+		$can           = '' === $can
 			? '<p>' . esc_html__( 'No features are switched on here, so it could not do anything on this site.', 'ai-with-me' ) . '</p>'
 			: '<p>' . esc_html__( 'It will be able to use:', 'ai-with-me' ) . '</p><ul class="features">' . $can . '</ul>';
 		if ( $core ) {
@@ -437,12 +448,11 @@ final class Consent {
 			$can .= '<p>' . esc_html__( 'This app can\'t change AI With Me\'s settings unless you turn that on for it later, under AI With Me, and only if you pick Administrator above.', 'ai-with-me' ) . '</p>';
 		}
 		$can .= sprintf(
-			'<dl><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl><p class="warn">%s</p>',
+			'<dl><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>',
 			esc_html__( 'App', 'ai-with-me' ),
 			'' === $client_host ? esc_html( $app ) : sprintf( '%s <span class="muted">(%s)</span>', esc_html( $app ), esc_html( $client_host ) ),
 			esc_html__( 'Sends you back to', 'ai-with-me' ),
-			esc_html( (string) wp_parse_url( $redirect, PHP_URL_HOST ) ),
-			esc_html__( 'Only allow this if you just started connecting an AI app yourself.', 'ai-with-me' )
+			esc_html( (string) wp_parse_url( $redirect, PHP_URL_HOST ) )
 		);
 
 		// With the memory feature on, which notes it can see (#113); Team only while team memory is on, and unticked.
@@ -478,16 +488,17 @@ final class Consent {
 		// Said only when a switched-on feature keeps notes and the levels do not already say it, so the page never
 		// promises memory the site does not have.
 		$later = $notes && '' === $levels
-			/* translators: %s: app name. */
-			? sprintf( __( '%s also gets your memory: it can read and save notes. Change any of this later under AI With Me.', 'ai-with-me' ), $app )
-			: __( 'Change any of this later under AI With Me.', 'ai-with-me' );
+			/* translators: 1: app name, 2: "Your AI apps", where Disconnect is. */
+			? sprintf( esc_html__( '%1$s also gets your memory: it can read and save notes. To take this back, open AI With Me, then %2$s, and press Disconnect next to %1$s. It ends its access to this site right away.', 'ai-with-me' ), esc_html( $app ), $apps )
+			/* translators: 1: app name, 2: "Your AI apps", where Disconnect is. */
+			: sprintf( esc_html__( 'To take this back, open AI With Me, then %2$s, and press Disconnect next to %1$s. It ends its access to this site right away.', 'ai-with-me' ), esc_html( $app ), $apps );
 
 		$body = sprintf(
 			'<div class="head"><div class="marks"><div class="mark" aria-hidden="true">%1$s</div>'
 			. '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#86868B" stroke-width="2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>'
 			. '<div class="mark site" aria-hidden="true">%2$s</div></div><h1>%3$s<br>%4$s</h1><p class="who">%5$s <a href="%6$s">%7$s</a></p></div>%8$s'
 			. '<form method="post" action="%9$s"><input type="hidden" name="request_id" value="%10$s"><input type="hidden" name="_wpnonce" value="%11$s">'
-			. '<fieldset><legend>%12$s</legend>%13$s</fieldset>%19$s<p class="later">%14$s</p><details><summary>%15$s</summary>%16$s</details>'
+			. '<fieldset class="may"><legend>%12$s</legend>%13$s<p class="help">%20$s</p></fieldset>%19$s<p class="later">%14$s</p><details><summary>%15$s</summary>%16$s</details>%21$s'
 			. '<div class="buttons"><button type="submit" name="decision" value="allow" class="primary">%17$s</button><button type="submit" name="decision" value="cancel" class="cancel">%18$s</button></div></form>',
 			esc_html( mb_substr( $app, 0, 1 ) ),
 			esc_html( mb_substr( (string) get_bloginfo( 'name' ), 0, 1 ) ),
@@ -505,12 +516,14 @@ final class Consent {
 			/* translators: %s: app name. */
 			esc_html( sprintf( __( '%s may', 'ai-with-me' ), $app ) ),
 			$radios,
-			esc_html( $later ),
+			$later,
 			esc_html__( 'What it can use', 'ai-with-me' ),
 			$can,
 			esc_html__( 'Allow', 'ai-with-me' ),
-			esc_html__( 'Cancel', 'ai-with-me' ),
-			$levels
+			esc_html__( 'Deny', 'ai-with-me' ), // the cloud's Allow screen says Deny; the value stays "cancel", which decide() reads
+			$levels,
+			$on_its_own,
+			$before_allow
 		);
 		return self::document( __( 'Connect an AI app', 'ai-with-me' ), $body );
 	}

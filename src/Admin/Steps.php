@@ -199,15 +199,15 @@ final class Steps {
 		return null === $id ? '' : sprintf( '<p class="aiwm-client-id" data-app="%1$s"%2$s>%3$s <code>%4$s</code> <button type="button" class="aiwm-link" data-aiwm-copy="%4$s" data-aiwm-copied="%5$s" aria-label="%6$s">%7$s</button></p>', esc_attr( $slug ), $shown ? '' : ' hidden', esc_html( $ask ), esc_attr( $id ), esc_attr__( 'Copied', 'ai-with-me' ), esc_attr__( 'Copy Client ID', 'ai-with-me' ), esc_html__( 'Copy', 'ai-with-me' ) );
 	}
 
+	/** The easy way first (#362, as the service's Home): a prompt naming this site's MCP address, with Copy. */
+	public static function prompt(): string {
+		/* translators: %s: this site's MCP address. */
+		$text = sprintf( __( 'Connect yourself to AI With Me on my WordPress site, at %s. If you can add an MCP connector yourself, add it now and sign me in. If you can\'t, tell me the exact steps for this app, one at a time, and wait for me after each.', 'ai-with-me' ), Server::url() );
+		return sprintf( '<p class="aiwm-prompt-lead">%1$s</p><div class="aiwm-address aiwm-prompt"><p class="aiwm-address-text" id="aiwm-prompt" aria-label="%1$s">%2$s</p><button type="button" class="aiwm-primary" data-aiwm-copy="%3$s" data-aiwm-copied="%4$s" aria-label="%7$s">%5$s</button></div><p class="aiwm-muted">%6$s</p>', esc_html__( 'The easy way: copy this to your AI app', 'ai-with-me' ), esc_html( $text ), esc_attr( $text ), esc_attr__( 'Copied', 'ai-with-me' ), esc_html__( 'Copy', 'ai-with-me' ), esc_html__( 'ChatGPT, Claude, Gemini and Grok walk you through the steps. Claude Code, Codex and Muse add it for you.', 'ai-with-me' ), esc_attr__( 'Copy the prompt', 'ai-with-me' ) );
+	}
+
 	/** The connector address, as text that wraps so the whole of it shows, and a Copy button. */
 	public static function address(): string {
-		return sprintf(
-			'<div class="aiwm-address"><p class="aiwm-address-text" id="aiwm-addr" aria-label="%1$s">%2$s</p><button type="button" class="aiwm-primary" data-aiwm-copy="%3$s" data-aiwm-copied="%4$s">%5$s</button></div>',
-			esc_attr__( 'Connector address', 'ai-with-me' ),
-			esc_html( Server::url() ),
-			esc_attr( Server::url() ),
-			esc_attr__( 'Copied', 'ai-with-me' ),
-			esc_html__( 'Copy', 'ai-with-me' )
-		);
+		return sprintf( '<div class="aiwm-address"><p class="aiwm-address-text" id="aiwm-addr" aria-label="%1$s">%2$s</p><button type="button" class="aiwm-primary" data-aiwm-copy="%3$s" data-aiwm-copied="%4$s" aria-label="%6$s">%5$s</button></div>', esc_attr__( 'Connector address', 'ai-with-me' ), esc_html( Server::url() ), esc_attr( Server::url() ), esc_attr__( 'Copied', 'ai-with-me' ), esc_html__( 'Copy', 'ai-with-me' ), esc_attr__( 'Copy the address', 'ai-with-me' ) );
 	}
 }

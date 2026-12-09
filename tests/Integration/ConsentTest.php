@@ -338,12 +338,15 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertCount( 5, Features::listed() );
 		$this->assertStringContainsString( 'AI With Me&#039;s own features publish only when what you pick above includes publishing, and they never delete posts.', $r->body );
 		$this->assertStringNotContainsString( '(from ', $r->body, 'core features name no plugin' );
-		// Core's own destructive tools get core's wording too.
-		$this->assertStringContainsString( 'Update draft post can change or remove what is already on this site.', $r->body );
-		$this->assertStringNotContainsString( 'Create draft post can change', $r->body );
+		// Core's own destructive tools get core's wording too, in one line that names them.
+		$line = self::destructive_line( $r->body );
+		$this->assertStringStartsWith( 'These can change or remove what is already on your site: ', $line );
+		$this->assertStringContainsString( 'Update draft post', $line );
+		$this->assertStringNotContainsString( 'Create draft post', $line );
 		$this->assertStringContainsString( 'Only allow this if you just started connecting an AI app yourself.', $r->body );
 		$this->assertStringContainsString( 'value="allow"', $r->body );
-		$this->assertStringContainsString( 'value="cancel"', $r->body );
+		// The decline button says Deny, as the cloud's Allow screen does; the value the handler reads is still "cancel".
+		$this->assertStringContainsString( '<button type="submit" name="decision" value="cancel" class="cancel">Deny</button>', $r->body );
 	}
 
 	public function test_addon_is_listed_only_when_switched_on_with_its_plugin_and_core_wording(): void {
@@ -356,8 +359,20 @@ class ConsentTest extends WP_UnitTestCase {
 		$on = $this->get( $this->query() )->body;
 		$this->assertStringContainsString( '<strong>Notes</strong>: Save and recall &lt;notes&gt; on this site. <span class="muted">(from Example Add-on, aiwm-test-example-addon)</span>', $on );
 		// The destructive tool is described in core's words from its annotation; the safe one is not.
-		$this->assertStringContainsString( 'Forget a note can change or remove what is already on this site.', $on );
-		$this->assertStringNotContainsString( 'Remember a &lt;note&gt; can change', $on );
+		$this->assertStringContainsString( 'Forget a note', self::destructive_line( $on ) );
+		$this->assertStringNotContainsString( 'Remember a', self::destructive_line( $on ) );
+	}
+
+	/** #399 (Fable): Let it publish gates only AI With Me's own publishing, so with an add-on listed and a role that
+	 * publishes open, the page says the add-on's features can publish as soon as such a role is picked. */
+	public function test_an_addon_listed_with_a_publishing_role_open_says_it_can_publish(): void {
+		$line = 'Add-on features listed under What it can use can publish as soon as you pick a role that publishes.';
+		$this->assertStringNotContainsString( $line, $this->get( $this->query() )->body, 'core only: no add-on line' );
+		$this->add_feature( self::addon_feature() );
+		$this->switch_feature( 'notes', true );
+		$this->assertStringContainsString( 'under <strong>Your AI apps</strong>. ' . $line . '</p></fieldset>', $this->get( $this->query() )->body );
+		$contributor = self::factory()->user->create( array( 'role' => 'contributor' ) );
+		$this->assertStringNotContainsString( $line, $this->get( $this->query(), $contributor )->body, 'no role that publishes is open' );
 	}
 
 	public static function impostor_names(): array {
@@ -828,6 +843,11 @@ class ConsentTest extends WP_UnitTestCase {
 
 	// The role ceiling (#107).
 
+	/** The one line above the buttons naming the destructive tools (#399), or '' when there is none. */
+	private static function destructive_line( string $body ): string {
+		return 1 === preg_match( '#<p class="destructive">([^<]*)</p>#', $body, $m ) ? $m[1] : '';
+	}
+
 	/** @return array<string,array{checked: bool, disabled: bool}> Each role radio on a page, by value. */
 	private static function radios( string $body ): array {
 		preg_match_all( '/<input type="radio" name="role" value="([a-z]+)"( checked=\'checked\')?( disabled=\'disabled\')?>/', $body, $m, PREG_SET_ORDER );
@@ -861,25 +881,40 @@ class ConsentTest extends WP_UnitTestCase {
 		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
 		$this->assertSame( array( 'drafts' => $no, 'author' => $yes, 'editor' => $no, 'administrator' => $no ), self::radios( $this->get( $this->query(), $admin )->body ) );
 		$contributor = self::factory()->user->create( array( 'role' => 'contributor' ) );
-		$this->assertSame( array( 'drafts' => $yes, 'author' => $up, 'editor' => $up, 'administrator' => $up ), self::radios( $this->get( $this->query(), $contributor )->body ) );
+		$drafts_only = $this->get( $this->query(), $contributor )->body;
+		$this->assertSame( array( 'drafts' => $yes, 'author' => $up, 'editor' => $up, 'administrator' => $up ), self::radios( $drafts_only ) );
+		// #397: it acts on its own under any choice; the publishing line only where a role that publishes is open, and
+		// scoped to AI With Me's own publishing (#399, Fable: Let it publish gates only its own Publish tools).
+		$this->assertStringContainsString( '<p class="help">It does what you pick here on its own, without asking you each time. AI With Me&#039;s own publishing stays off until you press <strong>Let it publish</strong> under <strong>Your AI apps</strong>.</p></fieldset>', $body );
+		$this->assertStringNotContainsString( 'time. Publishing stays off', $body, 'never the unscoped sentence' );
+		$this->assertStringContainsString( '<p class="help">It does what you pick here on its own, without asking you each time.</p></fieldset>', $drafts_only );
 	}
 
-	public function test_the_features_and_warnings_stay_below_the_choice_in_what_it_can_use(): void {
+	/** #399 (the designer): the destructive tools and the warning are the lines to read before Allow, so they sit above the
+	 * buttons, out of the closed details; the features and "Sends you back to" stay inside. */
+	public function test_the_destructive_line_and_the_warning_sit_above_the_buttons_out_of_the_details(): void {
 		$body    = $this->get( $this->query() )->body;
 		$details = strpos( $body, '<details><summary>What it can use</summary>' );
+		$closed  = strpos( $body, '</details>' );
+		$buttons = strpos( $body, '<div class="buttons">' );
 		$this->assertNotFalse( $details );
 		$this->assertGreaterThan( strpos( $body, '</fieldset>' ), $details );
-		$this->assertGreaterThan( $details, strpos( $body, 'Update draft post can change or remove what is already on this site.' ) );
-		$this->assertGreaterThan( $details, strpos( $body, 'Only allow this if you just started connecting an AI app yourself.' ) );
-		$this->assertLessThan( strpos( $body, '</details>' ), strpos( $body, 'Sends you back to' ) );
+		$this->assertLessThan( $closed, strpos( $body, 'Sends you back to' ) );
+		$this->assertLessThan( $closed, strpos( $body, '<ul class="features">' ) );
+		foreach ( array( '<p class="destructive">These can change or remove what is already on your site: ', '<p class="warn">Only allow this if you just started connecting an AI app yourself.</p>' ) as $line ) {
+			$at = strpos( $body, $line );
+			$this->assertGreaterThan( $closed, $at, $line );
+			$this->assertLessThan( $buttons, $at, $line );
+		}
+		$this->assertStringNotContainsString( '<li class="destructive">', $body, 'no copy left inside the details' );
 	}
 
 	public function test_memory_is_promised_only_when_a_feature_that_keeps_notes_is_on(): void {
 		$this->assertStringNotContainsString( 'also gets your memory', $this->get( $this->query() )->body );
-		$this->assertStringContainsString( '<p class="later">Change any of this later under AI With Me.</p>', $this->get( $this->query() )->body );
+		$this->assertStringContainsString( '<p class="later">To take this back, open AI With Me, then <strong>Your AI apps</strong>, and press Disconnect next to Example App. It ends its access to this site right away.</p>', $this->get( $this->query() )->body );
 		$this->assertTrue( $this->add_feature( self::addon_feature( array( 'store' => array( 'topics' => 'list' ) ) ) ), implode( ' ', $this->new_problems() ) );
 		$this->switch_feature( 'notes', true );
-		$this->assertStringContainsString( '<p class="later">Example App also gets your memory: it can read and save notes. Change any of this later under AI With Me.</p>', $this->get( $this->query() )->body );
+		$this->assertStringContainsString( '<p class="later">Example App also gets your memory: it can read and save notes. To take this back, open AI With Me, then <strong>Your AI apps</strong>, and press Disconnect next to Example App. It ends its access to this site right away.</p>', $this->get( $this->query() )->body );
 	}
 
 	public function test_allow_carries_the_chosen_ceiling_to_the_code(): void {
@@ -936,7 +971,7 @@ class ConsentTest extends WP_UnitTestCase {
 		$checked = static fn( string $body ) => array_keys( array_filter( self::radios( $body ), static fn( $r ) => $r['checked'] ) );
 		$first = $this->get( $this->query() )->body;
 		$this->assertSame( array( 'author' ), $checked( $first ), 'control: nothing chosen yet' );
-		$this->assertStringContainsString( 'Like an Author, the lowest role that publishes. Off until you press “Let it publish” under Your AI apps', $first, 'it says why (#188)' );
+		$this->assertStringContainsString( 'Like an Author, the lowest role that publishes</span>', $first, 'it says why (#188)' );
 		list( $post, $cookies ) = $this->form( $this->get( $this->query() ) );
 		$this->assertArrayHasKey( 'code', $this->redirected( $this->post( array( 'role' => 'drafts' ) + $post + array( 'decision' => 'allow' ), $cookies ) ) );
 		$this->assertSame( 'drafts', get_user_meta( $this->editor, 'aiwm_allow_default', true ) );
@@ -1032,7 +1067,7 @@ class ConsentTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Personal notes. Off unless you trust this app.', $body );
 		$this->assertStringNotContainsString( 'Team', $body );
 		$this->assertStringNotContainsString( 'also gets your memory', $body, 'the block replaces the memory line' );
-		$this->assertStringContainsString( '</fieldset><p class="later">Change any of this later under AI With Me.</p>', $body );
+		$this->assertStringContainsString( '</fieldset><p class="later">To take this back, open AI With Me, then <strong>Your AI apps</strong>, and press Disconnect next to Example App. It ends its access to this site right away.</p>', $body );
 		$this->assertGreaterThan( strpos( $body, '<legend>Example App may</legend>' ), strpos( $body, '<legend>Example App can see</legend>' ) );
 	}
 

@@ -40,8 +40,26 @@ set -euo pipefail
 # 8037 (+23) core, the lead's ruling on #356 (essential 3): Edit and Forget on a person's own notes under Your notes,
 # through the note's own store. Measured +39, trimmed first by 16 in Menu.php (one store walk shared by the notes count and
 # list), so raised by the remainder only.
-CORE_MAX=8037
-DEFAULTS_MAX=2562
+# 8043 (+6) core, #344's follow-up (Fable on #351) and the designer on #360: In use worked out at Undo, a featured image's In
+# use read in one lookup for the list, and an in-use refusal back on the list naming the image. Measured +7, trimmed by 1.
+# 8044 (+1) core and 2567 (+5) defaults, the ruling on #361 (its review's edge): a write row stores the post's
+# newest saved revision id at the AI's change (the writes table's newest_rev column; a count misses a save
+# under a revision cap) and Undo needs that same newest, so a person's save in the row's own second is seen even after an
+# AI edit that changed no text. Measured; one shared helper.
+# 8046 (+2) core, #362 (Seth's ask, the lead): Your AI apps leads with one copy-this prompt naming the site's MCP address,
+# and the pills, steps, address and QR fold under "Step by step for each app". Measured +9, trimmed by 7 in Steps.php
+# (address() on one line), so raised by the remainder only.
+# 8049 (+3) core and 2762 (+195) defaults, the lead's ruling on #364: a new draft's featured image and alt text from the site's
+# own AI key through core's AI client, gated on the Images feature and capped per person an hour (RateLimit's ai_image), with
+# a keys-safe Connectors reading (SiteAi), Undo deleting the image, More's Undo asking so, a provider's 429 or
+# 404 named in the note, and each connected provider tried in turn (the live run and Fable's read on #366). Measured.
+# 8062 (+13) core, the lead's ruling for #397 item 2: the Allow screen says what the app does on its own, that publishing
+# stays off until Let it publish, and how to take it back; after Fable's and the designer's reads of #399, the
+# destructive tools and the warning sit above the buttons. Measured +13; its 3 comment lines were cut (the confirms are in
+# the PR body), so raised by the remainder only (+10), and +3 for Fable's add-on line (add-on features can publish as soon
+# as a role that publishes is picked). Measured.
+CORE_MAX=8062
+DEFAULTS_MAX=2762
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 while [ "$#" -gt 0 ]; do
 	case "$1" in

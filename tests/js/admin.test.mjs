@@ -98,3 +98,52 @@ test( 'Save with no level ticked sends nothing and says why', async () => {
 	assert.equal( p.sent.length, 0 );
 	assert.equal( p.levels.querySelector( '.aiwm-refused' ).hidden, false );
 } );
+
+test( 'picking an app opens the folded steps under the pills (#362)', () => {
+	const dom = new JSDOM( '<!doctype html><html><body><section data-aiwm-picker><div class="aiwm-pills" role="tablist">'
+		+ '<a role="tab" class="aiwm-pill" href="#claude" aria-selected="true" data-aiwm-pick="claude" data-aiwm-label="Claude">Claude</a>'
+		+ '<a role="tab" class="aiwm-pill" href="#grok" aria-selected="false" data-aiwm-pick="grok" data-aiwm-label="Grok">Grok</a></div>'
+		+ '<details class="aiwm-appsteps"><summary>Step by step for each app</summary>'
+		+ '<ol class="aiwm-steps" data-app="claude"></ol><ol class="aiwm-steps" data-app="grok" hidden></ol></details>'
+		+ '</section></body></html>', { url: 'http://localhost/wp-admin/admin.php?page=ai-with-me', runScripts: 'outside-only' } );
+	const w = dom.window;
+	w.eval( js );
+	const fold = w.document.querySelector( 'details.aiwm-appsteps' );
+	assert.equal( fold.open, false );
+	w.document.querySelector( '[data-aiwm-pick=grok]' ).dispatchEvent( new w.MouseEvent( 'click', { bubbles: true, cancelable: true } ) );
+	assert.equal( fold.open, true, 'the fold opens' );
+	assert.equal( w.document.querySelector( 'ol[data-app=grok]' ).hidden, false, 'with the picked app\'s steps' );
+	assert.equal( w.document.querySelector( 'ol[data-app=claude]' ).hidden, true );
+} );
+
+
+test( 'opening an ask or a disconnect puts focus on its button, so the next key acts on it (#378)', async () => {
+	const ask = ( cls ) => `<details class="${ cls }"><summary>Open</summary><span class="aiwm-ask-text">Why.</span> `
+		+ '<form method="post" action="/wp-admin/admin-post.php" style="display:inline"><button type="submit">Yes</button></form> '
+		+ '<a class="aiwm-cancel" href="#">Cancel</a></details>';
+	const dom = new JSDOM( `<!doctype html><html><body>${ ask( 'aiwm-ask' ) }${ ask( 'aiwm-confirm' ) }<details class="aiwm-learn"><summary>Learn more</summary><p><button>x</button></p></details></body></html>`,
+		{ url: 'http://localhost/wp-admin/admin.php?page=ai-with-me', runScripts: 'outside-only' } );
+	const w = dom.window;
+	w.eval( js );
+	for ( const cls of [ 'aiwm-ask', 'aiwm-confirm' ] ) {
+		const d = w.document.querySelector( `details.${ cls }` );
+		d.querySelector( 'summary' ).focus();
+		d.open = true;
+		await new Promise( ( r ) => setTimeout( r, 10 ) );
+		assert.equal( w.document.activeElement, d.querySelector( 'button[type=submit]' ), cls );
+	}
+	const edit = w.document.createElement( 'div' );
+	edit.innerHTML = '<details class="aiwm-ask"><summary class="button">Edit</summary><form method="post" action="/wp-admin/admin-post.php">'
+		+ '<input type="hidden" name="action" value="aiwm_note"><textarea name="text">A note</textarea><button type="submit">Save</button></form></details>';
+	w.document.body.append( edit );
+	const editAsk = edit.querySelector( 'details' );
+	editAsk.querySelector( 'summary' ).focus();
+	editAsk.open = true;
+	await new Promise( ( r ) => setTimeout( r, 10 ) );
+	assert.equal( w.document.activeElement, editAsk.querySelector( 'textarea' ), "a note's Edit puts focus on its text, not on Save" );
+	const learn = w.document.querySelector( 'details.aiwm-learn' );
+	learn.querySelector( 'summary' ).focus();
+	learn.open = true;
+	await new Promise( ( r ) => setTimeout( r, 10 ) );
+	assert.equal( w.document.activeElement, learn.querySelector( 'summary' ), 'Learn more keeps focus on itself' );
+} );

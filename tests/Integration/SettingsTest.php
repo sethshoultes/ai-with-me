@@ -196,10 +196,10 @@ class SettingsTest extends WP_UnitTestCase {
 		$this->assertWPError( Connections::open_settings( $g, $this->admin ), 'an administrator\'s own outside grant (#97)' );
 		$this->assertNull( self::settings_on( $g ) );
 		wp_set_current_user( $this->admin );
-		$this->assertStringContainsString( esc_html( "an agent's own sign-in never can." ), Connections::row_controls( $this->row( $editor_outside ) ), 'at a lower May do too, never set May do' );
+		$this->assertStringContainsString( esc_html( "agent's own sign-in." ), Connections::row_controls( $this->row( $editor_outside ) ), 'at a lower May do too, never set May do' );
 		$outside = Connections::row_controls( $this->row( $g ) );
 		$this->assertStringNotContainsString( 'Let it change settings', $outside, 'its row offers nothing' );
-		$this->assertStringContainsString( esc_html( "Can't change settings: an agent's own sign-in never can." ), $outside, 'and says why, not set May do (#208)' );
+		$this->assertStringContainsString( esc_html( "Settings changes are off for an agent's own sign-in." ), $outside, 'and says why, not set May do (#208)' );
 
 		// A gate set behind core's back still opens nothing: the tools are neither listed nor served, and they refuse it.
 		global $wpdb;
@@ -649,9 +649,9 @@ class SettingsTest extends WP_UnitTestCase {
 		$g = $this->grant( $this->admin );
 		wp_set_current_user( $this->admin );
 		$mine = Connections::row_controls( $this->row( $g ) );
-		$this->assertStringContainsString( esc_html( "Can't change settings." ), $mine );
+		$this->assertStringContainsString( esc_html( 'Settings changes are off.' ), $mine );
 		$this->assertStringContainsString( 'Let it change settings', $mine );
-		$this->assertStringContainsString( esc_html( "It can switch AI With Me's own settings off. It can't switch any on" ), $mine );
+		$this->assertStringContainsString( esc_html( "It can switch AI With Me's own settings off. Everything else stays yours: switching settings on, publishing" ), $mine );
 		wp_set_current_user( $this->other_admin );
 		$theirs = Connections::row_controls( $this->row( $g ) );
 		$this->assertStringContainsString( 'Only Ada Admin can let this app change settings.', $theirs );
@@ -662,11 +662,11 @@ class SettingsTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '>Stop<', $on );
 		$lower = $this->grant( $this->admin, 'editor', 'Lower App' );
 		$never = Connections::row_controls( $this->row( $lower ) );
-		$this->assertStringContainsString( esc_html( "Can't change settings: set May do to Administrator." ), $never, 'a row that can never have it says why (#208)' );
+		$this->assertStringContainsString( esc_html( 'Settings changes are off: set May do to Administrator to turn them on.' ), $never, 'a row that can never have it says why (#208)' );
 		$this->assertStringNotContainsString( 'Let it change settings', $never );
 		// Only where raising May do can help: an editor's own app can never have it, at any May do.
 		$editors = Connections::row_controls( $this->row( $this->grant( $this->editor, 'editor', 'Editor App' ) ) );
-		$this->assertStringContainsString( esc_html( "Can't change settings: only an administrator's own app can." ), $editors );
+		$this->assertStringContainsString( esc_html( "Settings changes are off: they're for an administrator's own app." ), $editors );
 		$this->assertStringNotContainsString( 'set May do', $editors );
 		$this->switch_feature( 'settings', false );
 		$this->assertStringNotContainsString( 'aiwm-settings', Connections::row_controls( $this->row( $g ) ), 'the feature off site-wide: no line' );
