@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.17
+Stable tag: 0.4.18
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -143,6 +143,9 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.18 =
+* Your AI apps, Memory and Settings: each section that opens in place is named for what it holds, such as "What this address is" or "Where your notes are kept", instead of "Learn more".
 
 = 0.4.17 =
 * Your AI apps: the box opens with one prompt to copy into your AI app, naming your site's address, with one Copy button. The app pills stay in view, a connected app has a green dot, and each app's steps, the address and the phone QR code sit folded under "Step by step for each app".

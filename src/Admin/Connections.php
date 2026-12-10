@@ -461,7 +461,7 @@ final class Connections {
 			printf( '<span class="description aiwm-why">%s</span> ', esc_html__( "Can't use notes: it wasn't given memory when it connected. Connect it again to add it.", 'ai-with-me' ) );
 		}
 		// Every row says where publishing stands, and why when it can't; only its own person may let it publish.
-		$can    = $row['opens'] && user_can( $row['user_id'], 'publish_posts' ); // Short, on every row; Learn more says why once (#175).
+		$can    = $row['opens'] && user_can( $row['user_id'], 'publish_posts' ); // Short, on every row; Your AI apps' disclosure says why once (#175).
 		$theirs = $can && ! $row['gate'] && get_current_user_id() !== $row['user_id']; // Someone else's app says who can (#208).
 		if ( Features::is_on( 'publish' ) && ( $say_publishing || $row['gate'] || ( $can && ! $theirs ) ) ) { // Nothing left to say or press: no line.
 			printf( '<span class="description aiwm-publishing">%s', $say_publishing ? esc_html( self::publishing_words( $row ) ) : '' ); // A list says words all its items share once, above it (#317).
@@ -655,7 +655,7 @@ final class Connections {
 	public static function features_form(): void {
 		printf(
 			'<details class="aiwm-learn"><summary>%s</summary><p>%s</p></details><form method="post" action="%s"><input type="hidden" name="action" value="aiwm_features">',
-			esc_html__( 'Learn more', 'ai-with-me' ),
+			esc_html__( 'What switching a feature off does', 'ai-with-me' ),
 			esc_html__( 'Switching a feature off stops every connected app using it at once. Switching it back on gives it back to the apps that were allowed it when they connected; any other app must connect again to get it.', 'ai-with-me' ),
 			esc_url( admin_url( 'admin-post.php' ) )
 		);

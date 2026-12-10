@@ -1386,8 +1386,8 @@ class PublishTest extends WP_UnitTestCase {
 		$hint  = 'To have an app act as you, connect it again while signed in as yourself.';
 		$admin = $this->page_as( $this->admin );
 		$this->assertStringContainsString( '<p class="aiwm-muted">Acts as ' . $name . ' (' . esc_html( get_userdata( $this->author )->user_login ) . ', Author)</p>', $admin, 'someone else\'s row: the name and that account\'s role (#188)' );
-		$this->assertSame( 1, substr_count( $admin, $hint ), 'the reconnect hint is said once, behind Learn more, not per row (#175 designer)' );
-		$this->assertStringNotContainsString( 'greyed out because', $admin, 'the greyed-role reason is said once, behind Learn more, not per row (#175 designer)' );
+		$this->assertSame( 1, substr_count( $admin, $hint ), 'the reconnect hint is said once, behind the Your AI apps disclosure, not per row (#175 designer)' );
+		$this->assertStringNotContainsString( 'greyed out because', $admin, 'the greyed-role reason is said once, behind the Your AI apps disclosure, not per row (#175 designer)' );
 		$this->assertSame( 1, substr_count( $admin, 'A greyed role under May do is above what the app&#039;s person can do.' ) );
 		$this->assertStringContainsString( '<option value="editor" disabled=\'disabled\'>Editor</option>', $admin, 'the role above its person is still greyed' );
 		$this->assertStringContainsString( '<option value="author" selected=\'selected\'>Author</option>', $admin, 'an allowed option is plain' );

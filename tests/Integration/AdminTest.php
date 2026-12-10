@@ -828,7 +828,7 @@ class AdminTest extends WP_UnitTestCase {
 	public function test_memory_shows_a_real_count_or_no_number(): void {
 		$this->grant( $this->author );
 		// #289: with no feature keeping notes (the Memory add-on missing or switched off), the tab says what's needed.
-		$learn   = '</p><details class="aiwm-learn"><summary>Learn more</summary><p>Apps given memory when they connected can read and add to them. The Memory add-on adds team notes and skills to this tab, for notes your team approves, and Note storage sets where all notes are kept.</p></details>';
+		$learn   = '</p><details class="aiwm-learn"><summary>How your notes work</summary><p>Apps given memory when they connected can read and add to them. The Memory add-on adds team notes and skills to this tab, for notes your team approves, and Note storage sets where all notes are kept.</p></details>';
 		$none    = '<p>Saving notes needs the <a href="https://ai-with-me.com/add-ons/">Memory add-on</a>. Once an administrator switches Memory on under Settings, connect your app again so it can save and recall notes.' . $learn;
 		$unknown = '<p>Your own notes, saved by your AI apps.' . $learn;
 		$this->assertStringContainsString( $none, $this->menu_page( $this->author, 'memory' ), 'no feature keeps notes' );
@@ -1097,7 +1097,7 @@ class AdminTest extends WP_UnitTestCase {
 	public function test_the_apps_box_says_who_it_connects_as(): void {
 		$this->grant( $this->author, 'Muse' );
 		$this->grant( $this->admin, 'Muse' );
-		$line   = '<details class="aiwm-learn aiwm-connecting-as"><summary>Learn more</summary><p>This is your site&#039;s MCP address, the standard way AI apps reach a site. When the Allow screen (this site&#039;s own approval page) opens, check it says Signed in as <strong>%s</strong>.</p></details>';
+		$line   = '<details class="aiwm-learn aiwm-connecting-as"><summary>What this address is</summary><p>This is your site&#039;s MCP address, the standard way AI apps reach a site. When the Allow screen (this site&#039;s own approval page) opens, check it says Signed in as <strong>%s</strong>.</p></details>';
 		$author = get_userdata( $this->author )->display_name;
 		$admin  = get_userdata( $this->admin )->display_name;
 		$this->assertNotSame( $author, $admin );
@@ -1155,7 +1155,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertNotSame( $id, $id_on( $this->author ), 'the next one is new' );
 	}
 
-	/** Your AI apps' Learn more defines May do, and says why publishing can be off whatever it may do, once, while publishing is on. */
+	/** Your AI apps' What May do and Acts as mean defines them, and says why publishing can be off whatever it may do, once, while publishing is on. */
 	public function test_the_apps_intro_defines_may_do_and_why_publishing_is_off(): void {
 		$this->grant( $this->author, 'Muse' );
 		$this->grant( $this->author, 'Claude' );
@@ -1164,13 +1164,19 @@ class AdminTest extends WP_UnitTestCase {
 		$publish = 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Publishing is off means its May do doesn&#039;t include publishing, or its switch is off.';
 		$this->switch_feature( 'publish', true );
 		$page = $this->menu_page( $this->author );
-		$this->assertStringContainsString( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">Your AI apps</h2><p>Copy this, or pick your app for its steps. It connects as whoever signs in on the Allow screen.</p><details class="aiwm-learn"><summary>Learn more</summary><p>' . $may . ' ' . $more . ' ' . $publish . '</p></details></div>', $page, 'one line, the rest behind Learn more (#175 designer)' );
+		$this->assertStringContainsString( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">Your AI apps</h2><p>Copy this, or pick your app for its steps. It connects as whoever signs in on the Allow screen.</p><details class="aiwm-learn"><summary>What May do and Acts as mean</summary><p>' . $may . ' ' . $more . ' ' . $publish . '</p></details></div>', $page, 'one line, the rest behind Learn more (#175 designer)' );
 		$this->assertSame( 1, substr_count( $page, $may ), 'once, not per connection' );
 		$this->assertSame( 1, substr_count( $this->menu_page( $this->admin ), 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off.' ), 'the intro, on Your AI apps' );
 		$this->assertSame( 1, substr_count( $this->menu_page( $this->admin, 'features' ), 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off.' ), 'one story: Features says it in the same words, on its own tab' );
 		$this->switch_feature( 'publish', false );
 		$page = $this->menu_page( $this->author );
-		$this->assertStringContainsString( '<details class="aiwm-learn"><summary>Learn more</summary><p>' . $may . ' ' . $more . '</p></details>', $page );
+		$this->assertStringContainsString( '<details class="aiwm-learn"><summary>What May do and Acts as mean</summary><p>' . $may . ' ' . $more . '</p></details>', $page );
+		// Each disclosure names what opens; a bare "Learn more" reads as a link to somewhere else (#221, Muse's seventh read).
+		foreach ( array( '', 'memory', 'features' ) as $tab ) {
+			$this->assertStringNotContainsString( '<summary>Learn more</summary>', $this->menu_page( $this->admin, $tab ), $tab );
+		}
+		$this->assertStringContainsString( '<summary>Where your notes are kept</summary>', $this->menu_page( $this->admin, 'memory' ) );
+		$this->assertStringContainsString( '<summary>What switching a feature off does</summary>', $this->menu_page( $this->admin, 'features' ) );
 		$this->assertStringNotContainsString( $publish, $page, 'publishing off site-wide: no Let it publish to press' );
 	}
 
