@@ -37,7 +37,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.4.17';
+	public const VERSION = '0.4.18';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */

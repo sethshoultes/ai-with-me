@@ -177,7 +177,7 @@ final class Menu {
 		if ( Features::is_on( 'publish' ) ) {
 			$more .= ' ' . __( 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Publishing is off means its May do doesn\'t include publishing, or its switch is off.', 'ai-with-me' );
 		}
-		printf( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">%s</h2><p>%s</p>%s</div>', esc_html__( 'Your AI apps', 'ai-with-me' ), esc_html__( 'Copy this, or pick your app for its steps. It connects as whoever signs in on the Allow screen.', 'ai-with-me' ), self::learn_more( esc_html( $more ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		printf( '<section id="aiwm-apps" class="aiwm-card aiwm-connect" aria-labelledby="aiwm-apps-h" data-aiwm-picker><div class="aiwm-title"><h2 id="aiwm-apps-h">%s</h2><p>%s</p>%s</div>', esc_html__( 'Your AI apps', 'ai-with-me' ), esc_html__( 'Copy this, or pick your app for its steps. It connects as whoever signs in on the Allow screen.', 'ai-with-me' ), self::learn_more( __( 'What May do and Acts as mean', 'ai-with-me' ), esc_html( $more ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		echo Steps::prompt(); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		// #362, as the hosted Home with its pills kept in view (the lead's ruling): the prompt, the pills, then a fold with
 		// each app's note and numbered steps, the address and the QR code beside them. It opens on a pick, an app asked
@@ -198,7 +198,7 @@ final class Menu {
 		}
 		$user = get_userdata( $viewer );
 		/* translators: %s: the person's display name, as the Allow screen's "Signed in as" shows it. */
-		echo self::learn_more( sprintf( esc_html__( 'This is your site\'s MCP address, the standard way AI apps reach a site. When the Allow screen (this site\'s own approval page) opens, check it says Signed in as %s.', 'ai-with-me' ), '<strong>' . esc_html( $user ? $user->display_name : '' ) . '</strong>' ), 'aiwm-connecting-as' ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+		echo self::learn_more( __( 'What this address is', 'ai-with-me' ), sprintf( esc_html__( 'This is your site\'s MCP address, the standard way AI apps reach a site. When the Allow screen (this site\'s own approval page) opens, check it says Signed in as %s.', 'ai-with-me' ), '<strong>' . esc_html( $user ? $user->display_name : '' ) . '</strong>' ), 'aiwm-connecting-as' ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		// For an add-on's part of the connect card. Core puts no role choice here: the Allow screen is where it's made (#228).
 		do_action( 'aiwm_connect_card_roles' );
 		echo '</div>';
@@ -261,7 +261,7 @@ final class Menu {
 			'<section class="aiwm-card aiwm-memory" aria-labelledby="aiwm-mem-h"><div class="aiwm-title"><h2 id="aiwm-mem-h">%s</h2><p>%s</p>%s</div></section>',
 			esc_html__( 'Memory', 'ai-with-me' ),
 			array() === self::note_stores() ? sprintf( /* translators: %s: "Memory add-on", linked to its page. */ esc_html__( 'Saving notes needs the %s. Once an administrator switches Memory on under Settings, connect your app again so it can save and recall notes.', 'ai-with-me' ), '<a href="https://ai-with-me.com/add-ons/">' . esc_html__( 'Memory add-on', 'ai-with-me' ) . '</a>' ) : esc_html( $text ), // #289: with nothing keeping notes, say what's needed.
-			self::learn_more( esc_html__( 'Apps given memory when they connected can read and add to them. The Memory add-on adds team notes and skills to this tab, for notes your team approves, and Note storage sets where all notes are kept.', 'ai-with-me' ) ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
+			self::learn_more( __( 'How your notes work', 'ai-with-me' ), esc_html__( 'Apps given memory when they connected can read and add to them. The Memory add-on adds team notes and skills to this tab, for notes your team approves, and Note storage sets where all notes are kept.', 'ai-with-me' ) ), // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		);
 		/* translators: %s: how many notes of their own the viewer has. */
 		$heading = null !== $count && $count > 0 ? sprintf( __( 'Your notes (%s)', 'ai-with-me' ), number_format_i18n( $count ) ) : __( 'Your notes', 'ai-with-me' ); // The count in the heading, as #325's tables do.
@@ -284,9 +284,9 @@ final class Menu {
 		echo '</section>';
 	}
 
-	/** A Learn more disclosure around $html (escaped), with an extra class when given. */
-	private static function learn_more( string $html, string $css_class = '' ): string {
-		return '<details class="aiwm-learn' . ( '' === $css_class ? '' : ' ' . esc_attr( $css_class ) ) . '"><summary>' . esc_html__( 'Learn more', 'ai-with-me' ) . '</summary><p>' . $html . '</p></details>';
+	/** A disclosure around $html (escaped), its summary naming what opens, never a bare "Learn more" (#221), with an extra class when given. */
+	private static function learn_more( string $summary, string $html, string $css_class = '' ): string {
+		return '<details class="aiwm-learn' . ( '' === $css_class ? '' : ' ' . esc_attr( $css_class ) ) . '"><summary>' . esc_html( $summary ) . '</summary><p>' . $html . '</p></details>';
 	}
 
 	/** "Acts as you (login, role)", or "Acts as <name> (login, role)": whose account the app works as. */
@@ -516,7 +516,7 @@ final class Menu {
 	}
 
 	private static function notes(): void {
-		echo '<details class="aiwm-learn"><summary>' . esc_html__( 'Learn more', 'ai-with-me' ) . '</summary>';
+		echo '<details class="aiwm-learn"><summary>' . esc_html__( 'Where your notes are kept', 'ai-with-me' ) . '</summary>';
 		$any = array(); // the store each switched-on feature keeps its notes in
 		foreach ( Features::all() as $f ) {
 			if ( null === Features::store_fields( $f['id'] ) || ! Features::is_on( $f['id'] ) ) {
