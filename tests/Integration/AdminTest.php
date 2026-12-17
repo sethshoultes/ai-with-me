@@ -14,6 +14,7 @@ use AIWithMe\Admin\Steps;
 use AIWithMe\Features;
 use AIWithMe\Mcp\Server;
 use AIWithMe\OAuth\Clients;
+use AIWithMe\OAuth\Expiry;
 use AIWithMe\OAuth\Tokens;
 use AIWithMe\Schema;
 use AIWithMe\Store\Stores;
@@ -805,6 +806,34 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringStartsWith( '<p class="aiwm-muted">Last used December 3, 2026</p>', self::block( $this->menu_page( $this->author ), 'claude' ), 'the site\'s day, not the UTC one' );
 	}
 
+	/**
+	 * #228: under Last used, a connection says when it stops working from 7 days before its end, and once it has, that
+	 * it stopped, with Reconnect still there; with the emails off too. A disconnected one is not listed at all.
+	 */
+	public function test_a_connection_says_when_it_stops_working(): void {
+		global $wpdb;
+		update_option( 'date_format', 'F j, Y' );
+		$g = $this->grant( $this->author, 'Claude' );
+		$this->assertIsArray( Tokens::issue_pair( $g, null ) );
+		$line = function ( int $seconds ) use ( $wpdb, $g ): string {
+			$wpdb->update( $wpdb->prefix . 'aiwm_tokens', array( 'expires_at' => gmdate( 'Y-m-d H:i:s', time() + $seconds ) ), array( 'grant_id' => $g ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$block = self::block( $this->menu_page( $this->author ), 'claude' );
+			return preg_match( '#^<p class="aiwm-muted">[^<]*</p>(<p class="aiwm-expiry">[^<]*</p>)?<p class="aiwm-muted">Acts as#', $block, $m ) ? ( $m[1] ?? '' ) : 'no block';
+		};
+		$day  = static fn( int $s ): string => wp_date( 'F j, Y', time() + $s );
+		$this->assertSame( '', $line( 8 * DAY_IN_SECONDS ), '8 days left: nothing new' );
+		foreach ( array( 7 * DAY_IN_SECONDS - 60, DAY_IN_SECONDS, HOUR_IN_SECONDS ) as $s ) {
+			$this->assertSame( '<p class="aiwm-expiry">Stops working on ' . $day( $s ) . ' unless Claude is used before then.</p>', $line( $s ), $s . ' seconds left' );
+		}
+		$stopped = '<p class="aiwm-expiry">Stopped working on ' . $day( -HOUR_IN_SECONDS ) . '. Reconnect to use Claude again.</p>';
+		$this->assertSame( $stopped, $line( -HOUR_IN_SECONDS ) );
+		$this->assertStringContainsString( '<input type="hidden" name="action" value="aiwm_reconnect">', self::block( $this->menu_page( $this->author ), 'claude' ), 'Reconnect stays' );
+		update_option( Expiry::EMAILS, '0' );
+		$this->assertSame( $stopped, $line( -HOUR_IN_SECONDS ), 'the notice shows with the emails off' );
+		Tokens::revoke_grant( $g );
+		$this->assertSame( 'no block', $line( 7 * DAY_IN_SECONDS - 60 ), 'a disconnected connection says nothing: it is not listed' );
+	}
+
 	/** An address too long for a code shows no code and no caption claiming one. */
 	public function test_no_qr_and_no_caption_when_the_address_is_too_long(): void {
 		$this->grant( $this->author );
@@ -1159,7 +1188,7 @@ class AdminTest extends WP_UnitTestCase {
 	public function test_the_apps_intro_defines_may_do_and_why_publishing_is_off(): void {
 		$this->grant( $this->author, 'Muse' );
 		$this->grant( $this->author, 'Claude' );
-		$may     = 'May do: the most this app can do on your site. It saves as soon as you pick. Acts as: an app works as the person who connected it, so it can do only what they can.';
+		$may     = 'May do: the most this app can do on your site. Pick, then press Save. Acts as: an app works as the person who connected it, so it can do only what they can.';
 		$more    = 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app&#039;s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.';
 		$publish = 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Publishing is off means its May do doesn&#039;t include publishing, or its switch is off.';
 		$this->switch_feature( 'publish', true );
@@ -1770,6 +1799,7 @@ class AdminTest extends WP_UnitTestCase {
 			),
 		);
 
+		$this->assertTrue( Expiry::emails_on(), 'the expiry emails start on (#228)' );
 		// An author with a valid nonce is refused by the capability check.
 		try {
 			$this->post_as( $this->author, 'handle_features', $on, 'aiwm_features' );
@@ -1789,6 +1819,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertTrue( Features::is_on( 'notes' ) );
 		$this->assertTrue( Features::is_on( 'read' ) );
 		$this->assertFalse( Features::is_on( 'drafts' ), 'an unticked box switches its feature off' );
+		$this->assertFalse( Expiry::emails_on(), 'an unticked box turns the expiry emails off' );
 		$saved = get_option( Features::OPTION );
 		$this->assertTrue( $saved[ Features::switch_key( 'notes' ) ] );
 		$this->assertFalse( $saved[ Features::switch_key( 'images' ) ] );
@@ -1802,6 +1833,12 @@ class AdminTest extends WP_UnitTestCase {
 		$off = esc_html( 'Off until you tick it. Then, under Your AI apps, an administrator can let their own app switch AI With Me\'s settings off.' );
 		$this->assertMatchesRegularExpression( '#name="aiwm_features\[settings\]"[^<]*>[^<]*</label> +' . preg_quote( $off, '#' ) . '</td>#', $page );
 		$this->assertSame( 1, substr_count( $page, $off ) );
+		// The expiry emails' switch (#228), its label as the issue words it, unticked as saved; ticked, it saves on.
+		$emails = ' Email me before an AI app&#039;s connection stops working</label>';
+		$this->assertStringContainsString( '<input type="checkbox" name="aiwm_expiry_emails" value="1" >' . $emails, $page );
+		$this->post_as( $this->admin, 'handle_features', $on + array( 'aiwm_expiry_emails' => '1' ), 'aiwm_features' );
+		$this->assertTrue( Expiry::emails_on() );
+		$this->assertStringContainsString( '<input type="checkbox" name="aiwm_expiry_emails" value="1"  checked=\'checked\'>' . $emails, $this->page_as( $this->admin, 'features' ) );
 	}
 
 	/** One table for every list that grows (#325): named cells, 20 rows, then Show all with the count, and all on asking. */

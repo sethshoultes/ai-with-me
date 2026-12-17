@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.18
+Stable tag: 0.4.19
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -57,6 +57,10 @@ Not unless you allow it. With Drafts only, everything it writes is a draft that 
 
 Yes, but only if you let it. A plugin that adds tools starts switched off, and an administrator turns it on under **AI With Me**. The sign-in page names the plugin that supplies each extra tool, and says in plain words what it can do, including when a tool can delete. If a plugin later swaps its provider, or a tool becomes able to delete, an app you already connected stops getting that tool. Nothing asks you about it. To use the tool again, connect the app again and read the sign-in page.
 
+= What happens if I don't use an AI app for a while? =
+
+Its connection stops working 30 days after the app last used it. From 7 days before, Your AI apps says the day it stops, and the person it acts as gets an email at 7 days and 1 day before, and once it has stopped, with a link to reconnect. An administrator can turn the emails off in Settings.
+
 = Can it change a post that is already live? =
 
 No. It can only change drafts and pending posts. Ask it to change a live post and it tells you to edit that one in WordPress.
@@ -94,7 +98,7 @@ It keeps a list of the apps you connected, the sign-ins you allowed, and short-l
 1. Connect an AI app: pick your app, copy your site's address and paste it into the app.
 2. The Allow screen, on your own site: check the app's name and what it may do before you allow it.
 3. Your AI apps: what each connected app may do on your site, and Disconnect.
-4. A draft your AI app left, waiting for you to review and publish.
+4. What your AI apps changed: each draft an app made, which app made it, and Undo.
 
 == External services ==
 
@@ -143,6 +147,10 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.19 =
+* Your AI apps: a connection says the day it stops working when its app hasn't been used for a while, and that it stopped, with Reconnect. The person it acts as gets an email 7 days and 1 day before, and once it has stopped. Turn the emails off in Settings.
+* Your AI apps: the help on May do says what it does: pick, then press Save.
 
 = 0.4.18 =
 * Your AI apps, Memory and Settings: each section that opens in place is named for what it holds, such as "What this address is" or "Where your notes are kept", instead of "Learn more".

@@ -14,6 +14,7 @@ use AIWithMe\Abilities\Publish;
 use AIWithMe\Abilities\Settings;
 use AIWithMe\Abilities\Writes;
 use AIWithMe\Features;
+use AIWithMe\OAuth\Expiry;
 use AIWithMe\Plugin;
 use AIWithMe\Store\Record;
 use AIWithMe\Store\Stores;
@@ -61,6 +62,13 @@ final class Menu {
 	/** Your AI apps with $slug's pill picked. */
 	public static function pill_url( string $slug ): string {
 		return add_query_arg( 'app', $slug, self::url( 'apps' ) );
+	}
+
+	/** The pill a connection of $app sits under: an agent's own sign-in, and a name no listed app has, sit under Other. */
+	public static function pill_of( string $app, bool $outside ): string {
+		$apps  = Steps::apps();
+		$named = array_combine( array_map( 'strtolower', array_column( $apps, 'name' ) ), array_keys( $apps ) );
+		return $outside ? (string) array_key_last( $apps ) : ( $named[ strtolower( $app ) ] ?? (string) array_key_last( $apps ) );
 	}
 
 	/** $asked as a pill's slug when it is one of Steps::apps() (Other is one), else ''. */
@@ -166,14 +174,13 @@ final class Menu {
 	private static function apps( int $viewer ): void {
 		$apps  = Steps::apps();
 		$other = (string) array_key_last( $apps ); // Other, last.
-		$named = array_combine( array_map( 'strtolower', array_column( $apps, 'name' ) ), array_keys( $apps ) );
 		$mine  = array();
-		foreach ( Connections::rows( $viewer ) as $row ) { // An agent's own sign-in, and a name no listed app has, sit under Other.
-			$mine[ empty( $row['outside'] ) ? ( $named[ strtolower( $row['app'] ) ] ?? $other ) : $other ][] = $row;
+		foreach ( Connections::rows( $viewer ) as $row ) {
+			$mine[ self::pill_of( $row['app'], ! empty( $row['outside'] ) ) ][] = $row;
 		}
 		$asked  = self::pill( wp_unslash( $_GET['app'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- which pill to show, sanitized in pill().
 		$chosen = '' !== $asked ? $asked : (string) ( array_key_first( array_intersect_key( $apps, $mine ) ) ?? array_key_first( $apps ) );
-		$more   = __( 'May do: the most this app can do on your site. It saves as soon as you pick. Acts as: an app works as the person who connected it, so it can do only what they can.', 'ai-with-me' ) . ' ' . __( 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app\'s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.', 'ai-with-me' );
+		$more   = __( 'May do: the most this app can do on your site. Pick, then press Save. Acts as: an app works as the person who connected it, so it can do only what they can.', 'ai-with-me' ) . ' ' . __( 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app\'s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.', 'ai-with-me' );
 		if ( Features::is_on( 'publish' ) ) {
 			$more .= ' ' . __( 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Publishing is off means its May do doesn\'t include publishing, or its switch is off.', 'ai-with-me' );
 		}
@@ -233,7 +240,7 @@ final class Menu {
 		$words  = array_unique( array_map( array( Connections::class, 'publishing_words' ), $all ) );
 		$lift   = $many && 1 === count( $words ) && '' !== reset( $words );
 		$back   = self::pill_url( $slug );
-		$one    = fn( array $c ): string => '<p class="aiwm-muted">' . esc_html( self::used( $c, $dated ) ) . '</p>' . implode( '', array_diff( self::says( $c ), $shared ) ) . Connections::row_controls( $c, ! $lift )
+		$one    = fn( array $c ): string => '<p class="aiwm-muted">' . esc_html( self::used( $c, $dated ) ) . '</p>' . Expiry::line( $c ) . implode( '', array_diff( self::says( $c ), $shared ) ) . Connections::row_controls( $c, ! $lift )
 			. '<div class="aiwm-acts">' . ( null !== $c['top'] && get_current_user_id() === $c['user_id'] ? Connections::reconnect_link( $c ) . Connections::reconnect_button( $c ) : '' ) . Connections::disconnect_button( $c, $back ) . ( null === $c['top'] ? '' : Connections::disconnect_all_button( $c['top'], $back ) ) . '</div>';
 		if ( 1 === count( $all ) && $other !== $slug ) {
 			return $one( $all[0] );
