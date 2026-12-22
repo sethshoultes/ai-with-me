@@ -14,6 +14,7 @@ use AIWithMe\Admin\Steps;
 use AIWithMe\Features;
 use AIWithMe\Mcp\Server;
 use AIWithMe\OAuth\Clients;
+use AIWithMe\OAuth\Expiry;
 use AIWithMe\OAuth\Tokens;
 use AIWithMe\Schema;
 use AIWithMe\Store\Stores;
@@ -708,7 +709,11 @@ class AdminTest extends WP_UnitTestCase {
 			}
 			$this->assertStringContainsString( '<div class="aiwm-qr" data-app="' . $slug . '"', $page, 'a QR code per app' );
 		}
-		$this->assertStringContainsString( '<li>' . esc_html( 'In your terminal run: claude mcp add --transport http aiwm ' . Server::url() ) . '</li>', $page );
+		// One name everywhere (#92): the server a person adds is ai-with-me, never aiwm.
+		$this->assertStringContainsString( '<li>' . esc_html( 'In your terminal run: claude mcp add --transport http ai-with-me ' . Server::url() ) . '</li>', $page );
+		$this->assertStringContainsString( '<li>' . esc_html( 'Run /mcp in Claude Code and pick ai-with-me.' ) . '</li>', $page );
+		$this->assertStringNotContainsString( 'http aiwm', $page );
+		$this->assertStringNotContainsString( 'pick aiwm', $page );
 		$this->assertStringContainsString( '<p class="aiwm-address-text" id="aiwm-addr" aria-label="Connector address">' . esc_html( Server::url() ) . '</p>', $page, 'the whole address, as text that wraps' );
 		$this->assertMatchesRegularExpression( '#<button type="button" class="aiwm-primary" data-aiwm-copy="' . preg_quote( esc_attr( Server::url() ), '#' ) . '" data-aiwm-copied="Copied" aria-label="Copy the address">Copy</button>#', $page );
 		$this->assertSame( count( Steps::apps() ), substr_count( $page, '<svg width="160" height="160"' ) );
@@ -805,6 +810,34 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertStringStartsWith( '<p class="aiwm-muted">Last used December 3, 2026</p>', self::block( $this->menu_page( $this->author ), 'claude' ), 'the site\'s day, not the UTC one' );
 	}
 
+	/**
+	 * #228: under Last used, a connection says when it stops working from 7 days before its end, and once it has, that
+	 * it stopped, with Reconnect still there; with the emails off too. A disconnected one is not listed at all.
+	 */
+	public function test_a_connection_says_when_it_stops_working(): void {
+		global $wpdb;
+		update_option( 'date_format', 'F j, Y' );
+		$g = $this->grant( $this->author, 'Claude' );
+		$this->assertIsArray( Tokens::issue_pair( $g, null ) );
+		$line = function ( int $seconds ) use ( $wpdb, $g ): string {
+			$wpdb->update( $wpdb->prefix . 'aiwm_tokens', array( 'expires_at' => gmdate( 'Y-m-d H:i:s', time() + $seconds ) ), array( 'grant_id' => $g ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$block = self::block( $this->menu_page( $this->author ), 'claude' );
+			return preg_match( '#^<p class="aiwm-muted">[^<]*</p>(<p class="aiwm-expiry">[^<]*</p>)?<p class="aiwm-muted">Acts as#', $block, $m ) ? ( $m[1] ?? '' ) : 'no block';
+		};
+		$day  = static fn( int $s ): string => wp_date( 'F j, Y', time() + $s );
+		$this->assertSame( '', $line( 8 * DAY_IN_SECONDS ), '8 days left: nothing new' );
+		foreach ( array( 7 * DAY_IN_SECONDS - 60, DAY_IN_SECONDS, HOUR_IN_SECONDS ) as $s ) {
+			$this->assertSame( '<p class="aiwm-expiry">Stops working on ' . $day( $s ) . ' unless Claude is used before then.</p>', $line( $s ), $s . ' seconds left' );
+		}
+		$stopped = '<p class="aiwm-expiry">Stopped working on ' . $day( -HOUR_IN_SECONDS ) . '. Reconnect to use Claude again.</p>';
+		$this->assertSame( $stopped, $line( -HOUR_IN_SECONDS ) );
+		$this->assertStringContainsString( '<input type="hidden" name="action" value="aiwm_reconnect">', self::block( $this->menu_page( $this->author ), 'claude' ), 'Reconnect stays' );
+		update_option( Expiry::EMAILS, '0' );
+		$this->assertSame( $stopped, $line( -HOUR_IN_SECONDS ), 'the notice shows with the emails off' );
+		Tokens::revoke_grant( $g );
+		$this->assertSame( 'no block', $line( 7 * DAY_IN_SECONDS - 60 ), 'a disconnected connection says nothing: it is not listed' );
+	}
+
 	/** An address too long for a code shows no code and no caption claiming one. */
 	public function test_no_qr_and_no_caption_when_the_address_is_too_long(): void {
 		$this->grant( $this->author );
@@ -885,6 +918,8 @@ class AdminTest extends WP_UnitTestCase {
 		$theirs = wp_generate_uuid4();
 		$this->assertTrue( $store->put( new AIWithMe\Store\Record( $mine, $this->author, array( 'topics' => array( 'garden' ), 'source' => 'Claude Code' ), 'first <b>text</b>', '2026-01-02 10:00:00', '2026-01-02 10:00:00' ) ) );
 		$this->assertTrue( $store->put( new AIWithMe\Store\Record( $theirs, $this->other, array( 'topics' => array() ), 'their note', '2026-01-02 10:00:00', '2026-01-02 10:00:00' ) ) );
+		$email = wp_generate_uuid4();
+		$this->assertTrue( $store->put( new AIWithMe\Store\Record( $email, $this->author, array( 'topics' => array(), 'source' => 'Email' ), 'a forwarded email', '2026-01-02 10:00:00', '2026-01-02 10:00:00' ) ) );
 		$page = $this->menu_page( $this->author, 'memory' );
 		$this->assertStringContainsString( '<input type="hidden" name="note" value="' . $mine . '">', $page, 'Edit and Forget on the person\'s own row' );
 		$this->assertStringContainsString( '<summary>Read it all</summary><p class="aiwm-note-text">first &lt;b&gt;text&lt;/b&gt;</p></details><div class="aiwm-acts"><details class="aiwm-ask"><summary class="button">Edit</summary>', $page, 'Read it all only reads; Edit is its own button (the designer)' );
@@ -918,7 +953,16 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertSame( "edited\ntext", $r->body, 'the new text, trimmed' );
 		$this->assertSame( array( 'topics' => array( 'garden' ) ), $r->fields, 'topics kept; no app is named as the source of words it did not write (the designer)' );
 		$this->assertSame( '2026-01-02 10:00:00', $r->created );
-		$this->assertSame( array( "edited\ntext" ), array_column( $store->query( array( 'owner' => $this->author ), 10 ), 'body' ), 'what the next recall reads' );
+		$this->post_as( $this->author, 'handle_note', array( 'note' => $email, 'text' => 'a forwarded email, tidied' ), 'aiwm_note_' . $email );
+		$this->assertSame( array( 'topics' => array(), 'source' => 'Email' ), $store->get( $email )->fields, 'an edited email is still someone else\'s words: its source stays (as on the hosted service)' );
+		foreach ( array( 'Form', 'Imported from ChatGPT' ) as $src ) {
+			$this->assertTrue( $store->put( new AIWithMe\Store\Record( wp_generate_uuid4(), $this->author, array( 'source' => $src ), 'from ' . $src, '2026-01-03 10:00:00', '2026-01-03 10:00:00' ) ) );
+		}
+		$page = $this->menu_page( $this->author, 'memory' );
+		foreach ( array( 'A forwarded email', 'A form entry', 'Imported from ChatGPT' ) as $by ) {
+			$this->assertStringContainsString( '<td data-label="Saved by">' . $by . '</td>', $page, 'an email, form entry or import was never a connection, so it is not "no longer connected" (#431)' );
+		}
+		$this->assertContains( "edited\ntext", array_column( $store->query( array( 'owner' => $this->author ), 10 ), 'body' ), 'what the next recall reads' );
 		$page = $this->menu_page( $this->author, 'memory' );
 		$this->assertStringContainsString( '<td data-label="Saved by">You, in WordPress</td>', $page, 'the person who wrote these words' );
 		$this->assertStringNotContainsString( 'Claude Code', $page );
@@ -1159,7 +1203,7 @@ class AdminTest extends WP_UnitTestCase {
 	public function test_the_apps_intro_defines_may_do_and_why_publishing_is_off(): void {
 		$this->grant( $this->author, 'Muse' );
 		$this->grant( $this->author, 'Claude' );
-		$may     = 'May do: the most this app can do on your site. It saves as soon as you pick. Acts as: an app works as the person who connected it, so it can do only what they can.';
+		$may     = 'May do: the most this app can do on your site. Pick, then press Save. Acts as: an app works as the person who connected it, so it can do only what they can.';
 		$more    = 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app&#039;s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.';
 		$publish = 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Publishing is off means its May do doesn&#039;t include publishing, or its switch is off.';
 		$this->switch_feature( 'publish', true );
@@ -1255,7 +1299,8 @@ class AdminTest extends WP_UnitTestCase {
 			$this->assertCount( 3, $app['steps'], $slug );
 			$this->assertDoesNotMatchRegularExpression( '/\b(Plus|Pro|Free|Team|Enterprise) plan/i', implode( ' ', $app['steps'] ), 'no plan claims' );
 		}
-		$this->assertArrayNotHasKey( 'note', $apps['chatgpt'] );
+		// When ChatGPT turns a call down itself as "Unknown tool", its note says what to try (#228).
+		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="chatgpt">If ChatGPT says &quot;Unknown tool&quot; when it saves or looks up a note, remove AI With Me from its apps and add it again.</p>', Steps::page( 'chatgpt' ) );
 		// The notes show under the steps, on the steps page and Your AI apps, each only with its own app.
 		$gemini = Steps::page( 'gemini' );
 		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="gemini">Google&#039;s AI app. Needs a personal Google account in the US; work and school accounts can&#039;t add it. On Gemini Enterprise, your admin can. Add it on the web; then it works in the phone app.</p>', $gemini );
@@ -1770,6 +1815,7 @@ class AdminTest extends WP_UnitTestCase {
 			),
 		);
 
+		$this->assertTrue( Expiry::emails_on(), 'the expiry emails start on (#228)' );
 		// An author with a valid nonce is refused by the capability check.
 		try {
 			$this->post_as( $this->author, 'handle_features', $on, 'aiwm_features' );
@@ -1789,6 +1835,7 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertTrue( Features::is_on( 'notes' ) );
 		$this->assertTrue( Features::is_on( 'read' ) );
 		$this->assertFalse( Features::is_on( 'drafts' ), 'an unticked box switches its feature off' );
+		$this->assertFalse( Expiry::emails_on(), 'an unticked box turns the expiry emails off' );
 		$saved = get_option( Features::OPTION );
 		$this->assertTrue( $saved[ Features::switch_key( 'notes' ) ] );
 		$this->assertFalse( $saved[ Features::switch_key( 'images' ) ] );
@@ -1802,6 +1849,12 @@ class AdminTest extends WP_UnitTestCase {
 		$off = esc_html( 'Off until you tick it. Then, under Your AI apps, an administrator can let their own app switch AI With Me\'s settings off.' );
 		$this->assertMatchesRegularExpression( '#name="aiwm_features\[settings\]"[^<]*>[^<]*</label> +' . preg_quote( $off, '#' ) . '</td>#', $page );
 		$this->assertSame( 1, substr_count( $page, $off ) );
+		// The expiry emails' switch (#228), its label as the issue words it, unticked as saved; ticked, it saves on.
+		$emails = ' Email me before an AI app&#039;s connection stops working</label>';
+		$this->assertStringContainsString( '<input type="checkbox" name="aiwm_expiry_emails" value="1" >' . $emails, $page );
+		$this->post_as( $this->admin, 'handle_features', $on + array( 'aiwm_expiry_emails' => '1' ), 'aiwm_features' );
+		$this->assertTrue( Expiry::emails_on() );
+		$this->assertStringContainsString( '<input type="checkbox" name="aiwm_expiry_emails" value="1"  checked=\'checked\'>' . $emails, $this->page_as( $this->admin, 'features' ) );
 	}
 
 	/** One table for every list that grows (#325): named cells, 20 rows, then Show all with the count, and all on asking. */

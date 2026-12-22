@@ -3,10 +3,12 @@
  * Plugin Name:       AI With Me
  * Plugin URI:        https://ai-with-me.com
  * Description:       Connect ChatGPT, Claude and other AI apps to your site.
- * Version:           0.4.18
+ * Version:           0.4.20
  * Requires at least: 6.9
  * Requires PHP:      8.1
  * Requires Plugins:  mcp-adapter
+ * Author:            Seth Shoultes
+ * Author URI:        https://sethshoultes.com
  * License:           GPL-2.0-or-later
  * Text Domain:       ai-with-me
  * Update URI:        https://ai-with-me.com/
@@ -45,6 +47,7 @@ require_once __DIR__ . '/src/OAuth/Levels.php';
 require_once __DIR__ . '/src/OAuth/AuthCodes.php';
 require_once __DIR__ . '/src/OAuth/Consent.php';
 require_once __DIR__ . '/src/OAuth/Tokens.php';
+require_once __DIR__ . '/src/OAuth/Expiry.php';
 require_once __DIR__ . '/src/OAuth/TokenEndpoint.php';
 require_once __DIR__ . '/src/OAuth/Metadata.php';
 require_once __DIR__ . '/src/OAuth/Routes.php';

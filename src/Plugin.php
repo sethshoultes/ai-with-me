@@ -24,6 +24,7 @@ use AIWithMe\Mcp\BearerAuth;
 use AIWithMe\Mcp\Server;
 use AIWithMe\OAuth\Clients;
 use AIWithMe\OAuth\Consent;
+use AIWithMe\OAuth\Expiry;
 use AIWithMe\OAuth\Metadata;
 use AIWithMe\OAuth\RateLimit;
 use AIWithMe\OAuth\Routes;
@@ -37,7 +38,7 @@ final class Plugin {
 	public const SLUG    = 'ai-with-me';
 	public const REST_NS = 'ai-with-me/v1';
 	public const PREFIX  = 'aiwm_';
-	public const VERSION = '0.4.18';
+	public const VERSION = '0.4.20';
 	public const FILE    = AIWM_FILE;
 
 	/** The daily cleanup hook. */
@@ -184,8 +185,9 @@ final class Plugin {
 		wp_clear_scheduled_hook( self::DAILY );
 	}
 
-	/** The daily cleanup: expired tokens, long-revoked grants, clients left with no grant, ended rate-limit windows. */
+	/** The daily job: connections about to stop or stopped (first, while their tokens are there), then the cleanup. */
 	public static function daily(): void {
+		Expiry::daily();
 		Tokens::purge_expired();
 		Tokens::revoke_dead();
 		Tokens::purge_revoked();

@@ -17,6 +17,7 @@ use AIWithMe\Features;
 use AIWithMe\OAuth\Ceiling;
 use AIWithMe\OAuth\Clients;
 use AIWithMe\OAuth\Consent;
+use AIWithMe\OAuth\Expiry;
 use AIWithMe\OAuth\Levels;
 use AIWithMe\OAuth\Tokens;
 use AIWithMe\Plugin;
@@ -58,7 +59,7 @@ final class Connections {
 	 * are no newer than it (what its Disconnect revokes). A name row is the newest grant of that name, plus grants (that
 	 * one first, then every older grant of the name) and total, how many grants "Disconnect all" removes.
 	 *
-	 * @return list<array{grant_id: int, user_id: int, app: string, user: string, client: string, connected: string, last_used: ?string, abilities: string[], role: string, gate: bool, opens: bool, reconnect: string[], count: int, grants: list<array>, total: int}>
+	 * @return list<array{grant_id: int, user_id: int, app: string, user: string, client: string, connected: string, last_used: ?string, ends: ?int, abilities: string[], role: string, gate: bool, opens: bool, reconnect: string[], count: int, grants: list<array>, total: int}>
 	 */
 	public static function rows( int $viewer_id ): array {
 		if ( ! self::may_view( $viewer_id ) ) {
@@ -77,6 +78,7 @@ final class Connections {
 		);
 		$rows    = array();
 		$clients = array();
+		$ends    = Expiry::ends();
 		$listed  = array_column( Features::approvals( Features::listed() ), 'name' );
 		foreach ( $grants as $g ) {
 			// What Disconnect revokes is keyed as ids() does, by owner and client_id: a client's name can change between grants.
@@ -93,6 +95,7 @@ final class Connections {
 				'client'    => (string) $g->client_id,
 				'connected' => (string) $g->created_at,
 				'last_used' => null === $g->last_used ? null : (string) $g->last_used,
+				'ends'      => $ends[ (int) $g->id ] ?? null, // When it stops working, as unix time (Expiry, #228).
 				'abilities' => Features::for_grant( $served, Ceiling::can_publish( (string) $g->role ) && null !== $g->publish_on, Settings::served( $g->settings_on, (string) $g->role, (int) $g->user_id, (bool) $g->outside ) ),
 				'role'      => (string) $g->role,
 				'leveled'   => Levels::holds_levels( $approved ),
@@ -203,6 +206,7 @@ final class Connections {
 		foreach ( Features::all() as $f ) {
 			$on[ $f['id'] ] = isset( $ticked[ $f['id'] ] );
 		}
+		update_option( Expiry::EMAILS, isset( $_POST[ Expiry::EMAILS ] ) ? '1' : '0', false );
 		self::finish( Settings::save_by_hand( $on, get_current_user_id() ) ? true : new WP_Error( 'aiwm_server_error', __( 'AI With Me: the features could not be saved just now. Nothing was changed; try again.', 'ai-with-me' ), array( 'status' => 500 ) ), 'features' );
 	}
 
@@ -678,6 +682,7 @@ final class Connections {
 				'publish' === $f['id'] ? ' <a href="' . esc_url( Menu::url( 'apps' ) ) . '">' . esc_html__( 'See whether each app can publish', 'ai-with-me' ) . '</a>' : ( 'settings' === $f['id'] ? ' ' . esc_html__( 'Off until you tick it. Then, under Your AI apps, an administrator can let their own app switch AI With Me\'s settings off.', 'ai-with-me' ) : '' )
 			);
 		}
+		printf( '<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="%2$s" value="1" %3$s> %4$s</label></td></tr>', esc_html__( 'Emails', 'ai-with-me' ), esc_attr( Expiry::EMAILS ), checked( Expiry::emails_on(), true, false ), esc_html__( "Email me before an AI app's connection stops working", 'ai-with-me' ) );
 		echo '</tbody></table>';
 		submit_button( __( 'Save settings', 'ai-with-me' ) );
 		echo '</form>';

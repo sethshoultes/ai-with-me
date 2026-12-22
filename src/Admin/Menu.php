@@ -14,6 +14,7 @@ use AIWithMe\Abilities\Publish;
 use AIWithMe\Abilities\Settings;
 use AIWithMe\Abilities\Writes;
 use AIWithMe\Features;
+use AIWithMe\OAuth\Expiry;
 use AIWithMe\Plugin;
 use AIWithMe\Store\Record;
 use AIWithMe\Store\Stores;
@@ -61,6 +62,13 @@ final class Menu {
 	/** Your AI apps with $slug's pill picked. */
 	public static function pill_url( string $slug ): string {
 		return add_query_arg( 'app', $slug, self::url( 'apps' ) );
+	}
+
+	/** The pill a connection of $app sits under: an agent's own sign-in, and a name no listed app has, sit under Other. */
+	public static function pill_of( string $app, bool $outside ): string {
+		$apps  = Steps::apps();
+		$named = array_combine( array_map( 'strtolower', array_column( $apps, 'name' ) ), array_keys( $apps ) );
+		return $outside ? (string) array_key_last( $apps ) : ( $named[ strtolower( $app ) ] ?? (string) array_key_last( $apps ) );
 	}
 
 	/** $asked as a pill's slug when it is one of Steps::apps() (Other is one), else ''. */
@@ -166,14 +174,13 @@ final class Menu {
 	private static function apps( int $viewer ): void {
 		$apps  = Steps::apps();
 		$other = (string) array_key_last( $apps ); // Other, last.
-		$named = array_combine( array_map( 'strtolower', array_column( $apps, 'name' ) ), array_keys( $apps ) );
 		$mine  = array();
-		foreach ( Connections::rows( $viewer ) as $row ) { // An agent's own sign-in, and a name no listed app has, sit under Other.
-			$mine[ empty( $row['outside'] ) ? ( $named[ strtolower( $row['app'] ) ] ?? $other ) : $other ][] = $row;
+		foreach ( Connections::rows( $viewer ) as $row ) {
+			$mine[ self::pill_of( $row['app'], ! empty( $row['outside'] ) ) ][] = $row;
 		}
 		$asked  = self::pill( wp_unslash( $_GET['app'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- which pill to show, sanitized in pill().
 		$chosen = '' !== $asked ? $asked : (string) ( array_key_first( array_intersect_key( $apps, $mine ) ) ?? array_key_first( $apps ) );
-		$more   = __( 'May do: the most this app can do on your site. It saves as soon as you pick. Acts as: an app works as the person who connected it, so it can do only what they can.', 'ai-with-me' ) . ' ' . __( 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app\'s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.', 'ai-with-me' );
+		$more   = __( 'May do: the most this app can do on your site. Pick, then press Save. Acts as: an app works as the person who connected it, so it can do only what they can.', 'ai-with-me' ) . ' ' . __( 'Each connection keeps what it was given when it connected, so two rows for one app can differ. A greyed role under May do is above what the app\'s person can do. Acts as: whose account the app uses. Only that person can widen what it does, not an administrator. To have an app act as you, connect it again while signed in as yourself.', 'ai-with-me' );
 		if ( Features::is_on( 'publish' ) ) {
 			$more .= ' ' . __( 'Publishing is its own switch, separate from May do: only the person an app acts as can turn it on, since it publishes under their name, with Let it publish on its row under Your AI apps, and Stop publishing to turn it off. No Let it publish? The app acts as someone else, and only they see it. Publishing is off means its May do doesn\'t include publishing, or its switch is off.', 'ai-with-me' );
 		}
@@ -233,7 +240,7 @@ final class Menu {
 		$words  = array_unique( array_map( array( Connections::class, 'publishing_words' ), $all ) );
 		$lift   = $many && 1 === count( $words ) && '' !== reset( $words );
 		$back   = self::pill_url( $slug );
-		$one    = fn( array $c ): string => '<p class="aiwm-muted">' . esc_html( self::used( $c, $dated ) ) . '</p>' . implode( '', array_diff( self::says( $c ), $shared ) ) . Connections::row_controls( $c, ! $lift )
+		$one    = fn( array $c ): string => '<p class="aiwm-muted">' . esc_html( self::used( $c, $dated ) ) . '</p>' . Expiry::line( $c ) . implode( '', array_diff( self::says( $c ), $shared ) ) . Connections::row_controls( $c, ! $lift )
 			. '<div class="aiwm-acts">' . ( null !== $c['top'] && get_current_user_id() === $c['user_id'] ? Connections::reconnect_link( $c ) . Connections::reconnect_button( $c ) : '' ) . Connections::disconnect_button( $c, $back ) . ( null === $c['top'] ? '' : Connections::disconnect_all_button( $c['top'], $back ) ) . '</div>';
 		if ( 1 === count( $all ) && $other !== $slug ) {
 			return $one( $all[0] );
@@ -413,7 +420,7 @@ final class Menu {
 			$line = trim( (string) strtok( trim( $note->body ), "\n" ) );
 			$src  = is_string( $note->fields['source'] ?? null ) ? $note->fields['source'] : '';
 			// translators: %s: the AI app that saved the note.
-			$by     = '' === $src ? __( 'You, in WordPress', 'ai-with-me' ) : ( in_array( $src, $live, true ) ? $src : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) ); // No app saved it, or the person edited it here.
+			$by     = '' === $src ? __( 'You, in WordPress', 'ai-with-me' ) : ( in_array( $src, $live, true ) || str_starts_with( $src, 'Imported from ' ) ? $src : ( 'Email' === $src ? __( 'A forwarded email', 'ai-with-me' ) : ( 'Form' === $src ? __( 'A form entry', 'ai-with-me' ) : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) ) ) ); // No app saved it, or the person edited it here; an email, form entry or import was never a connection (#431).
 			$rows[] = array(
 				'<p class="aiwm-note-line">' . esc_html( mb_strlen( $line ) > 90 ? rtrim( mb_substr( $line, 0, 89 ) ) . '…' : $line ) . '</p><details class="aiwm-open"><summary>' . esc_html__( 'Read it all', 'ai-with-me' ) . '</summary><p class="aiwm-note-text">' . esc_html( $note->body ) . '</p></details><div class="aiwm-acts">' // Then Edit and Forget, as buttons (#356, the designer).
 				. '<details class="aiwm-ask"><summary class="button">' . esc_html__( 'Edit', 'ai-with-me' ) . '</summary>' . self::note_form( $note->id, '<textarea name="text" rows="4" class="large-text" aria-label="' . esc_attr__( 'Edit this note', 'ai-with-me' ) . '">' . esc_textarea( $note->body ) . '</textarea><button type="submit" class="button">' . esc_html__( 'Save', 'ai-with-me' ) . '</button>' ) . '</details> '
@@ -431,7 +438,7 @@ final class Menu {
 		return '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="aiwm_note"><input type="hidden" name="note" value="' . esc_attr( $id ) . '">' . wp_nonce_field( 'aiwm_note_' . $id, '_wpnonce', true, false ) . $inner . '</form>';
 	}
 
-	/** $viewer's own note $id gets $text (its fields kept, but no app named as its source), or is forgotten when $text is null (#356). */
+	/** $viewer's own note $id gets $text (its fields kept; an app's source dropped, a third-party one kept: the hosted list, ai-with-me-cloud src/third-party.ts), or is forgotten when $text is null (#356). */
 	public static function note( string $id, int $viewer, ?string $text ): bool|\WP_Error {
 		foreach ( self::note_stores() ?? array() as $store ) {
 			$r = $store->get( $id );
@@ -439,7 +446,7 @@ final class Menu {
 				continue;
 			}
 			$text = null === $text ? null : trim( $text );
-			$done = null === $text ? $store->delete( $id ) : ( '' === $text || mb_strlen( $text ) > 8000 ? new \WP_Error( 'aiwm_note_text', __( 'A note needs some text, at most 8,000 characters.', 'ai-with-me' ), array( 'status' => 400 ) ) : $store->put( new Record( $r->id, $r->owner, array_diff_key( $r->fields, array( 'source' => 0 ) ), $text, $r->created, gmdate( 'Y-m-d H:i:s' ) ) ) );
+			$done = null === $text ? $store->delete( $id ) : ( '' === $text || mb_strlen( $text ) > 8000 ? new \WP_Error( 'aiwm_note_text', __( 'A note needs some text, at most 8,000 characters.', 'ai-with-me' ), array( 'status' => 400 ) ) : $store->put( new Record( $r->id, $r->owner, ( in_array( $r->fields['source'] ?? null, array( 'Email', 'Form', 'Imported from ChatGPT', 'Imported from Claude', 'Imported from Gemini', 'Zapier', 'Make', 'AI With Me for Chrome' ), true ) ? $r->fields : array_diff_key( $r->fields, array( 'source' => 0 ) ) ), $text, $r->created, gmdate( 'Y-m-d H:i:s' ) ) ) );
 			return is_wp_error( $done ) ? $done : true;
 		}
 		return new \WP_Error( 'aiwm_no_note', __( 'That note does not exist, or it is not yours.', 'ai-with-me' ) );

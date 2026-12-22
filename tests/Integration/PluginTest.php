@@ -252,6 +252,8 @@ class PluginTest extends WP_UnitTestCase {
 		\AIWithMe\OAuth\OneTime::put( 'code', 'c', array(), 60 );
 		update_option( \AIWithMe\Features::OPTION, array( 'notes' => true ) );
 		update_option( 'aiwm_update_floor', '1.2.0', false );
+		update_option( \AIWithMe\OAuth\Expiry::OPTION, array( 1 => array( 'e' => 1, 's' => 7 ) ), false ); // #228
+		update_option( \AIWithMe\OAuth\Expiry::EMAILS, '0', false );
 		set_transient( 'aiwm_update_manifest', array( 'payload' => null ), 3600 );
 		set_transient( 'aiwm_schema_retry', 1, 3600 );
 		$user = self::factory()->user->create();

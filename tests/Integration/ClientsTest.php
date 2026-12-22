@@ -474,11 +474,15 @@ class ClientsTest extends WP_UnitTestCase {
 		global $wpdb;
 		$old = gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS - 60 );
 		$ids = array();
-		foreach ( array( 'old', 'old_with_grant', 'fresh' ) as $k ) {
+		foreach ( array( 'old', 'old_with_grant', 'old_with_live', 'fresh' ) as $k ) {
 			$ids[ $k ] = $this->register()['client_id'];
 		}
 		$wpdb->update( Clients::table(), array( 'created_at' => $old ), array( 'client_id' => $ids['old'] ) ); // phpcs:ignore WordPress.DB
 		$wpdb->update( Clients::table(), array( 'created_at' => $old ), array( 'client_id' => $ids['old_with_grant'] ) ); // phpcs:ignore WordPress.DB
+		$wpdb->update( Clients::table(), array( 'created_at' => $old ), array( 'client_id' => $ids['old_with_live'] ) ); // phpcs:ignore WordPress.DB
+		// #228: a client whose grant is live, with a working pair, is never pruned, however old the client.
+		$live = \AIWithMe\OAuth\Tokens::create_grant( $ids['old_with_live'], self::factory()->user->create( array( 'role' => 'editor' ) ), array(), 'editor' );
+		$pair = \AIWithMe\OAuth\Tokens::issue_pair( $live, null );
 		$wpdb->insert( // phpcs:ignore WordPress.DB
 			$wpdb->prefix . 'aiwm_grants',
 			array(
@@ -493,6 +497,8 @@ class ClientsTest extends WP_UnitTestCase {
 		$this->assertSame( 1, Clients::prune() );
 		$this->assertNull( Clients::find( $ids['old'] ) );
 		$this->assertIsArray( Clients::find( $ids['old_with_grant'] ) );
+		$this->assertIsArray( Clients::find( $ids['old_with_live'] ) );
+		$this->assertNotNull( \AIWithMe\OAuth\Tokens::validate_access( $pair['access_token'], false ), 'and its connection still works' );
 		$this->assertIsArray( Clients::find( $ids['fresh'] ) );
 	}
 

@@ -405,6 +405,7 @@ final class Tokens {
 	/**
 	 * Revokes grants older than DEAD_AFTER that hold no live token: an unexpired, unrevoked access token, or a refresh
 	 * token that is unused or was used inside REFRESH_GRACE (a rotation in flight). purge_revoked() deletes them later.
+	 * One that stopped because its app went unused stays listed for REVOKED_KEEP, to say so (Expiry::stopped(), #228).
 	 * Returns how many were revoked; one that fails stays live and is tried again on the next run.
 	 */
 	public static function revoke_dead(): int {
@@ -422,7 +423,7 @@ final class Tokens {
 			)
 		);
 		$n   = 0;
-		foreach ( $ids as $id ) {
+		foreach ( array_diff( array_map( 'intval', $ids ), Expiry::stopped() ) as $id ) {
 			$n += self::revoke_grant( (int) $id ) ? 1 : 0;
 		}
 		return $n;
