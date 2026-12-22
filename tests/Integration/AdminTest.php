@@ -709,7 +709,11 @@ class AdminTest extends WP_UnitTestCase {
 			}
 			$this->assertStringContainsString( '<div class="aiwm-qr" data-app="' . $slug . '"', $page, 'a QR code per app' );
 		}
-		$this->assertStringContainsString( '<li>' . esc_html( 'In your terminal run: claude mcp add --transport http aiwm ' . Server::url() ) . '</li>', $page );
+		// One name everywhere (#92): the server a person adds is ai-with-me, never aiwm.
+		$this->assertStringContainsString( '<li>' . esc_html( 'In your terminal run: claude mcp add --transport http ai-with-me ' . Server::url() ) . '</li>', $page );
+		$this->assertStringContainsString( '<li>' . esc_html( 'Run /mcp in Claude Code and pick ai-with-me.' ) . '</li>', $page );
+		$this->assertStringNotContainsString( 'http aiwm', $page );
+		$this->assertStringNotContainsString( 'pick aiwm', $page );
 		$this->assertStringContainsString( '<p class="aiwm-address-text" id="aiwm-addr" aria-label="Connector address">' . esc_html( Server::url() ) . '</p>', $page, 'the whole address, as text that wraps' );
 		$this->assertMatchesRegularExpression( '#<button type="button" class="aiwm-primary" data-aiwm-copy="' . preg_quote( esc_attr( Server::url() ), '#' ) . '" data-aiwm-copied="Copied" aria-label="Copy the address">Copy</button>#', $page );
 		$this->assertSame( count( Steps::apps() ), substr_count( $page, '<svg width="160" height="160"' ) );
@@ -914,6 +918,8 @@ class AdminTest extends WP_UnitTestCase {
 		$theirs = wp_generate_uuid4();
 		$this->assertTrue( $store->put( new AIWithMe\Store\Record( $mine, $this->author, array( 'topics' => array( 'garden' ), 'source' => 'Claude Code' ), 'first <b>text</b>', '2026-01-02 10:00:00', '2026-01-02 10:00:00' ) ) );
 		$this->assertTrue( $store->put( new AIWithMe\Store\Record( $theirs, $this->other, array( 'topics' => array() ), 'their note', '2026-01-02 10:00:00', '2026-01-02 10:00:00' ) ) );
+		$email = wp_generate_uuid4();
+		$this->assertTrue( $store->put( new AIWithMe\Store\Record( $email, $this->author, array( 'topics' => array(), 'source' => 'Email' ), 'a forwarded email', '2026-01-02 10:00:00', '2026-01-02 10:00:00' ) ) );
 		$page = $this->menu_page( $this->author, 'memory' );
 		$this->assertStringContainsString( '<input type="hidden" name="note" value="' . $mine . '">', $page, 'Edit and Forget on the person\'s own row' );
 		$this->assertStringContainsString( '<summary>Read it all</summary><p class="aiwm-note-text">first &lt;b&gt;text&lt;/b&gt;</p></details><div class="aiwm-acts"><details class="aiwm-ask"><summary class="button">Edit</summary>', $page, 'Read it all only reads; Edit is its own button (the designer)' );
@@ -947,7 +953,16 @@ class AdminTest extends WP_UnitTestCase {
 		$this->assertSame( "edited\ntext", $r->body, 'the new text, trimmed' );
 		$this->assertSame( array( 'topics' => array( 'garden' ) ), $r->fields, 'topics kept; no app is named as the source of words it did not write (the designer)' );
 		$this->assertSame( '2026-01-02 10:00:00', $r->created );
-		$this->assertSame( array( "edited\ntext" ), array_column( $store->query( array( 'owner' => $this->author ), 10 ), 'body' ), 'what the next recall reads' );
+		$this->post_as( $this->author, 'handle_note', array( 'note' => $email, 'text' => 'a forwarded email, tidied' ), 'aiwm_note_' . $email );
+		$this->assertSame( array( 'topics' => array(), 'source' => 'Email' ), $store->get( $email )->fields, 'an edited email is still someone else\'s words: its source stays (as on the hosted service)' );
+		foreach ( array( 'Form', 'Imported from ChatGPT' ) as $src ) {
+			$this->assertTrue( $store->put( new AIWithMe\Store\Record( wp_generate_uuid4(), $this->author, array( 'source' => $src ), 'from ' . $src, '2026-01-03 10:00:00', '2026-01-03 10:00:00' ) ) );
+		}
+		$page = $this->menu_page( $this->author, 'memory' );
+		foreach ( array( 'A forwarded email', 'A form entry', 'Imported from ChatGPT' ) as $by ) {
+			$this->assertStringContainsString( '<td data-label="Saved by">' . $by . '</td>', $page, 'an email, form entry or import was never a connection, so it is not "no longer connected" (#431)' );
+		}
+		$this->assertContains( "edited\ntext", array_column( $store->query( array( 'owner' => $this->author ), 10 ), 'body' ), 'what the next recall reads' );
 		$page = $this->menu_page( $this->author, 'memory' );
 		$this->assertStringContainsString( '<td data-label="Saved by">You, in WordPress</td>', $page, 'the person who wrote these words' );
 		$this->assertStringNotContainsString( 'Claude Code', $page );
@@ -1284,7 +1299,8 @@ class AdminTest extends WP_UnitTestCase {
 			$this->assertCount( 3, $app['steps'], $slug );
 			$this->assertDoesNotMatchRegularExpression( '/\b(Plus|Pro|Free|Team|Enterprise) plan/i', implode( ' ', $app['steps'] ), 'no plan claims' );
 		}
-		$this->assertArrayNotHasKey( 'note', $apps['chatgpt'] );
+		// When ChatGPT turns a call down itself as "Unknown tool", its note says what to try (#228).
+		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="chatgpt">If ChatGPT says &quot;Unknown tool&quot; when it saves or looks up a note, remove AI With Me from its apps and add it again.</p>', Steps::page( 'chatgpt' ) );
 		// The notes show under the steps, on the steps page and Your AI apps, each only with its own app.
 		$gemini = Steps::page( 'gemini' );
 		$this->assertStringContainsString( '<p class="aiwm-step-note" data-app="gemini">Google&#039;s AI app. Needs a personal Google account in the US; work and school accounts can&#039;t add it. On Gemini Enterprise, your admin can. Add it on the web; then it works in the phone app.</p>', $gemini );

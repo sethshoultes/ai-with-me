@@ -420,7 +420,7 @@ final class Menu {
 			$line = trim( (string) strtok( trim( $note->body ), "\n" ) );
 			$src  = is_string( $note->fields['source'] ?? null ) ? $note->fields['source'] : '';
 			// translators: %s: the AI app that saved the note.
-			$by     = '' === $src ? __( 'You, in WordPress', 'ai-with-me' ) : ( in_array( $src, $live, true ) ? $src : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) ); // No app saved it, or the person edited it here.
+			$by     = '' === $src ? __( 'You, in WordPress', 'ai-with-me' ) : ( in_array( $src, $live, true ) || str_starts_with( $src, 'Imported from ' ) ? $src : ( 'Email' === $src ? __( 'A forwarded email', 'ai-with-me' ) : ( 'Form' === $src ? __( 'A form entry', 'ai-with-me' ) : sprintf( __( '%s, no longer connected', 'ai-with-me' ), $src ) ) ) ); // No app saved it, or the person edited it here; an email, form entry or import was never a connection (#431).
 			$rows[] = array(
 				'<p class="aiwm-note-line">' . esc_html( mb_strlen( $line ) > 90 ? rtrim( mb_substr( $line, 0, 89 ) ) . '…' : $line ) . '</p><details class="aiwm-open"><summary>' . esc_html__( 'Read it all', 'ai-with-me' ) . '</summary><p class="aiwm-note-text">' . esc_html( $note->body ) . '</p></details><div class="aiwm-acts">' // Then Edit and Forget, as buttons (#356, the designer).
 				. '<details class="aiwm-ask"><summary class="button">' . esc_html__( 'Edit', 'ai-with-me' ) . '</summary>' . self::note_form( $note->id, '<textarea name="text" rows="4" class="large-text" aria-label="' . esc_attr__( 'Edit this note', 'ai-with-me' ) . '">' . esc_textarea( $note->body ) . '</textarea><button type="submit" class="button">' . esc_html__( 'Save', 'ai-with-me' ) . '</button>' ) . '</details> '
@@ -438,7 +438,7 @@ final class Menu {
 		return '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="aiwm_note"><input type="hidden" name="note" value="' . esc_attr( $id ) . '">' . wp_nonce_field( 'aiwm_note_' . $id, '_wpnonce', true, false ) . $inner . '</form>';
 	}
 
-	/** $viewer's own note $id gets $text (its fields kept, but no app named as its source), or is forgotten when $text is null (#356). */
+	/** $viewer's own note $id gets $text (its fields kept; an app's source dropped, a third-party one kept: the hosted list, ai-with-me-cloud src/third-party.ts), or is forgotten when $text is null (#356). */
 	public static function note( string $id, int $viewer, ?string $text ): bool|\WP_Error {
 		foreach ( self::note_stores() ?? array() as $store ) {
 			$r = $store->get( $id );
@@ -446,7 +446,7 @@ final class Menu {
 				continue;
 			}
 			$text = null === $text ? null : trim( $text );
-			$done = null === $text ? $store->delete( $id ) : ( '' === $text || mb_strlen( $text ) > 8000 ? new \WP_Error( 'aiwm_note_text', __( 'A note needs some text, at most 8,000 characters.', 'ai-with-me' ), array( 'status' => 400 ) ) : $store->put( new Record( $r->id, $r->owner, array_diff_key( $r->fields, array( 'source' => 0 ) ), $text, $r->created, gmdate( 'Y-m-d H:i:s' ) ) ) );
+			$done = null === $text ? $store->delete( $id ) : ( '' === $text || mb_strlen( $text ) > 8000 ? new \WP_Error( 'aiwm_note_text', __( 'A note needs some text, at most 8,000 characters.', 'ai-with-me' ), array( 'status' => 400 ) ) : $store->put( new Record( $r->id, $r->owner, ( in_array( $r->fields['source'] ?? null, array( 'Email', 'Form', 'Imported from ChatGPT', 'Imported from Claude', 'Imported from Gemini', 'Zapier', 'Make', 'AI With Me for Chrome' ), true ) ? $r->fields : array_diff_key( $r->fields, array( 'source' => 0 ) ) ), $text, $r->created, gmdate( 'Y-m-d H:i:s' ) ) ) );
 			return is_wp_error( $done ) ? $done : true;
 		}
 		return new \WP_Error( 'aiwm_no_note', __( 'That note does not exist, or it is not yours.', 'ai-with-me' ) );

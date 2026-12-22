@@ -61,7 +61,9 @@ set -euo pipefail
 # 8188 (+126) core, #228's expiry warnings, the lead's ruling 2026-12-17: src/OAuth/Expiry.php (each connection's end kept
 # past the token purge, the line under Last used, the 7-day, 1-day and stopped emails, once each) and its hooks in Menu,
 # Connections (the Settings switch), Tokens::revoke_dead and the daily job. Measured after trimming Expiry.php by 24.
-CORE_MAX=8188
+# 8189 (+1) core, #228's ChatGPT note under its steps (what to try on "Unknown tool", seen live in ChatGPT), the lead's
+# ruling 2026-12-17: one line for a fix users need; next time, look for a line to trim first.
+CORE_MAX=8189
 DEFAULTS_MAX=2762
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 while [ "$#" -gt 0 ]; do

@@ -36,6 +36,7 @@ final class Steps {
 			'chatgpt'     => array(
 				'name'  => 'ChatGPT',
 				'steps' => array( __( 'In ChatGPT (on the web), open Settings, then Apps and Connectors, turn on Developer mode, then Create.', 'ai-with-me' ), $paste, $allow ),
+				'note'  => __( 'If ChatGPT says "Unknown tool" when it saves or looks up a note, remove AI With Me from its apps and add it again.', 'ai-with-me' ), // ChatGPT turns the call down itself; it never reaches us.
 			),
 			'claude'      => array(
 				'name'  => 'Claude',
@@ -45,7 +46,7 @@ final class Steps {
 			'claude-code' => array(
 				'name'  => 'Claude Code',
 				/* translators: %s: the connector address. */
-				'steps' => array( sprintf( __( 'In your terminal run: claude mcp add --transport http aiwm %s', 'ai-with-me' ), Server::url() ), __( 'Run /mcp in Claude Code and pick aiwm.', 'ai-with-me' ), $allow ),
+				'steps' => array( sprintf( __( 'In your terminal run: claude mcp add --transport http ai-with-me %s', 'ai-with-me' ), Server::url() ), __( 'Run /mcp in Claude Code and pick ai-with-me.', 'ai-with-me' ), $allow ),
 				'note'  => __( "Anthropic's coding tool, in a terminal.", 'ai-with-me' ),
 			),
 			'codex'       => array(

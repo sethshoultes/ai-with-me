@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.19
+Stable tag: 0.4.20
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -147,6 +147,12 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.20 =
+* The plugin names its author, Seth Shoultes, so WordPress's Plugins screen shows who made it.
+* Connect steps: Claude Code adds the server as ai-with-me, the same name it has everywhere else.
+* Connect steps: if ChatGPT says "Unknown tool" when it saves or looks up a note, its note says to remove AI With Me from its apps and add it again.
+* Memory: "Saved by" names a forwarded email or a form entry as such, and an imported note as imported, instead of "no longer connected". Editing such a note here keeps where it came from.
 
 = 0.4.19 =
 * Your AI apps: a connection says the day it stops working when its app hasn't been used for a while, and that it stopped, with Reconnect. The person it acts as gets an email 7 days and 1 day before, and once it has stopped. Turn the emails off in Settings.
