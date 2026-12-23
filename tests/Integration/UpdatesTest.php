@@ -407,6 +407,71 @@ class UpdatesTest extends WP_UnitTestCase {
 		$this->assertSame( 'download_package_mismatch', $named->get_error_code(), 'named, it is the add-on\'s checker that answers' );
 	}
 
+	/** WordPress saves a new list of updates in the request that ran the update, where the checker began with the old version (#466). */
+	public function test_an_update_is_not_offered_again_once_it_is_installed(): void {
+		$file  = $this->addon_file();
+		$name  = plugin_basename( $file );
+		$addon = new Checker( array( 'k1' => $this->public ), self::ADDON_URL, self::INSTALLED, $file, self::ADDON );
+		$this->checkers( array( self::ADDON => $addon ) );
+		$this->zip = $this->stub_zip( '1.2.0', self::ADDON );
+		$this->serve(
+			'1.2.0',
+			array(
+				'slug'    => self::ADDON,
+				'package' => 'https://ai-with-me.com/updates/' . self::ADDON . '-1.2.0.zip',
+				'sha256'  => hash( 'sha256', $this->zip ),
+			)
+		);
+		set_site_transient( 'update_plugins', new stdClass() );
+		$this->assertSame( '1.2.0', get_site_transient( 'update_plugins' )->response[ $name ]->new_version );
+
+		// As "update now", Dashboard > Updates and `wp plugin update` do it, with the hook wp-admin adds: a new list is saved last.
+		add_action( 'upgrader_process_complete', 'wp_update_plugins', 10, 0 );
+		( new Plugin_Upgrader( new Automatic_Upgrader_Skin() ) )->bulk_upgrade( array( $name ) );
+
+		$this->assertSame( '1.2.0', get_plugin_data( $file, false, false )['Version'], 'the update ran' );
+		$saved = get_site_transient( 'update_plugins' );
+		$this->assertArrayNotHasKey( $name, $saved->response );
+		$this->assertArrayHasKey( $name, $saved->no_update );
+	}
+
+	/** "Check again" finds a version published since the stored answer, also within the minute in which WordPress skips its own check (#468). */
+	public function test_check_again_asks_afresh_and_opening_the_page_does_not(): void {
+		$file  = $this->addon_file();
+		$addon = new Checker( array( 'k1' => $this->public ), self::ADDON_URL, self::INSTALLED, $file, self::ADDON );
+		$this->checkers( array( self::ADDON => $addon ) );
+		$more = array(
+			'slug'    => self::ADDON,
+			'package' => 'https://ai-with-me.com/updates/' . self::ADDON . '-1.2.0.zip',
+		);
+		$this->serve( self::INSTALLED, $more );
+		$addon->latest();
+		$key    = Checker::CACHE . '_' . self::ADDON;
+		$stored = get_transient( $key );
+		$this->serve( '1.2.0', $more ); // Published now; the site still holds the older answer.
+		set_transient( $key, $stored, 12 * HOUR_IN_SECONDS );
+		$just_checked = array(
+			'last_checked' => time(),
+			'checked'      => wp_list_pluck( get_plugins(), 'Version' ),
+		);
+		set_site_transient( 'update_plugins', (object) $just_checked );
+		$offered = static fn() => isset( get_site_transient( 'update_plugins' )->response[ plugin_basename( $file ) ] );
+		$open    = function ( string $role, array $get ) {
+			wp_set_current_user( self::factory()->user->create( array( 'role' => $role ) ) );
+			$_GET = $get;
+			do_action( 'load-update-core.php' );
+			$_GET = array();
+		};
+		$fetches = $this->fetches;
+
+		$open( 'administrator', array() );
+		$open( 'subscriber', array( 'force-check' => '1' ) );
+		$this->assertSame( array( false, $fetches ), array( $offered(), $this->fetches ), 'opening the page, or a person who may not update, asks nothing' );
+
+		$open( 'administrator', array( 'force-check' => '1' ) );
+		$this->assertSame( array( true, $fetches + 1 ), array( $offered(), $this->fetches ), 'one question, and the new version is offered' );
+	}
+
 	public function test_a_download_naming_a_plugin_is_answered_by_that_plugins_checker_only(): void {
 		$file  = $this->addon_file();
 		$addon = new Checker( array( 'k1' => $this->public ), self::ADDON_URL, self::INSTALLED, $file, self::ADDON );

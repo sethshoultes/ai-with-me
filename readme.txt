@@ -4,7 +4,7 @@ Tags: ai, blogging, drafts, mcp, assistant
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.20
+Stable tag: 0.4.21
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -147,6 +147,11 @@ Sign-in limits count requests per visitor address. Behind a reverse proxy or CDN
 Replace the example address with the addresses your proxy connects from. Tools > Site Health > Info > AI With Me shows which address is in use.
 
 == Changelog ==
+
+= 0.4.21 =
+* Undo keeps an image that a case study shows as its video's cover.
+* Text an AI app reads from a post and sends back no longer shows character codes.
+* A link to one of your site's own pages keeps its address when it has a colon in it.
 
 = 0.4.20 =
 * The plugin names its author, Seth Shoultes, so WordPress's Plugins screen shows who made it.
