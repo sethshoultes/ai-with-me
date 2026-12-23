@@ -45,23 +45,27 @@ final class Checker {
 	/** @var array<string,self> Slug => checker, one per plugin updated from ai-with-me.com, core first. */
 	private static array $checkers = array();
 
-	/**
-	 * Replaces the fetch in tests only, since SafeFetch cannot pin a request that never leaves the machine.
-	 *
-	 * @var \Closure|null
-	 */
+	/** @var \Closure|null Replaces the fetch in tests only, since SafeFetch cannot pin a request that never leaves the machine. */
 	private static $fetch = null;
 
-	/**
-	 * @param array<string,string> $public_keys       Key id to public key, 64 lowercase hex.
-	 */
+	/** @param array<string,string> $public_keys Key id to public key, 64 lowercase hex. */
 	public function __construct( private array $public_keys, private string $manifest_url, private string $installed_version, private string $file = Plugin::FILE, private string $slug = Manifest::SLUG ) {}
 
 	public static function register(): void {
 		add_filter( 'pre_set_site_transient_update_plugins', static fn( $t ) => array_reduce( self::$checkers, static fn( $t, $c ) => $c->inject( $t ), $t ) );
 		add_filter( 'plugins_api', static fn( $r, $a, $g ) => array_reduce( self::$checkers, static fn( $r, $c ) => $c->info( $r, $a, $g ), $r ), 10, 3 );
 		add_filter( 'upgrader_pre_download', array( self::class, 'download' ), 10, 4 );
+		add_action( 'load-update-core.php', array( self::class, 'recheck' ), 9 );
 		self::$checkers[ Manifest::SLUG ] = new self( self::PUBLIC_KEYS, self::MANIFEST_URL, Plugin::VERSION );
+	}
+
+	/** On "Check again" on the Updates page: asks ai-with-me.com now, even in the minute when WordPress skips its own check. */
+	public static function recheck(): void {
+		if ( ! empty( $_GET['force-check'] ) && current_user_can( 'update_plugins' ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- core's own link, which has no nonce.
+			array_walk( self::$checkers, static fn( $c ) => delete_transient( $c->key( self::CACHE ) ) );
+			$saved = get_site_transient( 'update_plugins' );
+			set_site_transient( 'update_plugins', is_object( $saved ) ? $saved : new \stdClass() ); // Saving it runs inject().
+		}
 	}
 
 	/**
@@ -98,17 +102,15 @@ final class Checker {
 	}
 
 	/**
-	 * The verified payload when it is newer than the installed version and not below the highest version
-	 * ever verified here, else null. A good answer is cached for 12 hours, a failure for one.
+	 * The verified payload when it is newer than the version that loaded and the one in the file now (an update in this request
+	 * changes it), and not below the highest ever verified here, else null. Cached for 12 hours, a failure for one.
 	 */
 	public function latest(): ?array {
 		$cached = get_transient( $this->key( self::CACHE ) );
 		if ( is_array( $cached ) && array_key_exists( 'payload', $cached ) ) {
 			$payload = $cached['payload'];
 		} else {
-			$got     = null === self::$fetch
-				? SafeFetch::get( $this->manifest_url, self::MAX_BYTES, self::TIMEOUT )
-				: ( self::$fetch )( $this->manifest_url, self::MAX_BYTES, self::TIMEOUT );
+			$got     = ( self::$fetch ?? SafeFetch::get( ... ) )( $this->manifest_url, self::MAX_BYTES, self::TIMEOUT );
 			$payload = is_wp_error( $got ) ? $got : Manifest::verify( $got['body'], $this->public_keys, $this->slug );
 			if ( is_wp_error( $payload ) ) {
 				set_transient( $this->key( self::CACHE ), array( 'payload' => null ), self::CACHE_ERROR );
@@ -120,8 +122,8 @@ final class Checker {
 				update_option( $this->key( self::FLOOR ), $payload['version'], false );
 			}
 		}
-		if ( ! is_array( $payload )
-			|| ! version_compare( $payload['version'], $this->installed_version, '>' )
+		if ( ! is_array( $payload ) || ! version_compare( $payload['version'], $this->installed_version, '>' )
+			|| ( is_readable( $this->file ) && ! version_compare( $payload['version'], (string) get_file_data( $this->file, array( 'v' => 'Version' ) )['v'], '>' ) )
 			|| ! version_compare( $payload['version'], (string) get_option( $this->key( self::FLOOR ), '0' ), '>=' ) ) {
 			return null;
 		}
@@ -172,8 +174,6 @@ final class Checker {
 	/**
 	 * On plugins_api: answers plugin_information for our slug, always, so the request never reaches
 	 * wordpress.org. Anything else is left as it came.
-	 *
-	 * @param mixed  $res    The answer so far.
 	 */
 	public function info( mixed $res, string $action, mixed $args ): mixed {
 		if ( 'plugin_information' !== $action || ! is_object( $args ) || ( $args->slug ?? null ) !== $this->slug ) {

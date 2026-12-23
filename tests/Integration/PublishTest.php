@@ -940,6 +940,17 @@ class PublishTest extends WP_UnitTestCase {
 		$this->assertSame( 'After', get_the_title( $old ) );
 	}
 
+	/** A case study's cover is stored as "poster":61, with no file name beside it: Undo must not delete it while it shows. */
+	public function test_undo_keeps_an_image_that_is_a_case_studys_cover(): void {
+		list( , , $img, $rows ) = $this->four_changes();
+		$cover = static fn( int $id ) => '<!-- wp:ai-with-me-case-studies/video-case-study {"video":{"url":"https://www.youtube.com/watch?v=AbCdEfGhIjK"},"poster":' . $id . ',"location":"Sandy"} /-->';
+		$post  = self::factory()->post->create( array( 'post_status' => 'publish', 'post_content' => $cover( (int) ( $img . '1' ) ) ) );
+		$this->assertSame( 'undo', Writes::state( self::writes()[2], true ), 'an id that only starts the same is another image' );
+		wp_update_post( array( 'ID' => $post, 'post_content' => $cover( $img ) ) );
+		$this->assertSame( 'aiwm_in_use', Writes::undo( $rows[2], $this->author )->get_error_code() );
+		$this->assertFileExists( get_attached_file( $img ) );
+	}
+
 	/** "In use" sees any size's file, a gallery, a custom field and the site icon, and says in use when it can't tell (Fable). */
 	public function test_in_use_sees_every_size_gallery_meta_and_option_and_fails_closed(): void {
 		list( , , $img, $rows ) = $this->four_changes();

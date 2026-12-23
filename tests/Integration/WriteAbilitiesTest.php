@@ -274,6 +274,35 @@ class WriteAbilitiesTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'C:\temp\new', get_post( $r['id'] )->post_content );
 	}
 
+	/** #457: an app that reads a draft and sends the same words back must not change them. */
+	public function test_text_read_from_a_draft_and_sent_back_is_unchanged(): void {
+		$text = "Tom & Ann's shop [open late], \"5 < 6\" & more.";
+		$id   = $this->run_ability(
+			'create-post',
+			array(
+				'title'    => 'T',
+				'markdown' => $text,
+			)
+		)['id'];
+		$first = get_post( $id )->post_content;
+		foreach ( array( 'once', 'twice' ) as $time ) {
+			$read = $this->run_ability( 'get-post', array( 'post_id' => $id ) )['content'];
+			$sent = trim( wp_strip_all_tags( $read ) );
+			$this->assertStringContainsString( '&amp;', $sent, 'It comes back with codes in it.' );
+			$this->assertNotWPError(
+				$this->run_ability(
+					'update-post',
+					array(
+						'post_id'  => $id,
+						'markdown' => $sent,
+					)
+				)
+			);
+			$this->assertSame( $first, get_post( $id )->post_content, $time );
+		}
+		$this->assertSame( $text, trim( html_entity_decode( wp_strip_all_tags( $first ), ENT_QUOTES | ENT_HTML5 ) ) );
+	}
+
 	public function test_empty_markdown_is_an_error_not_an_empty_post(): void {
 		$before = wp_count_posts()->draft;
 		$r      = Write::create(

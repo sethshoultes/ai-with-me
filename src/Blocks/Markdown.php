@@ -13,10 +13,10 @@
  * bold, italic, code and links. Anything else degrades to a paragraph of
  * escaped text: the words survive, the post stays editable as blocks.
  *
- * Every piece of source text is HTML-escaped, so a literal block delimiter in
- * the text shows as visible text and cannot start or end a block. Link and
- * image targets that are not http(s), mailto, relative or fragment render as
- * plain text.
+ * Outside code, a character code such as `&amp;` is read as its character, as in CommonMark, once the inline marks are
+ * found, so it can't become one. Then every piece of text is HTML-escaped: a literal tag or block delimiter shows as
+ * visible text and cannot start or end a block. Link and image targets that are not http(s), mailto, relative or
+ * fragment render as plain text.
  *
  * Deviations from CommonMark: setext headings are not recognised (a `---`
  * underline becomes a separator), fence info strings are dropped, reference
@@ -53,7 +53,7 @@ final class Markdown {
 		. '|(?P<em_star>\*(?P<em_star_body>\S(?:.*?\S)?)\*)'
 		. '|(?P<em_us>(?<![0-9A-Za-z])_(?P<em_us_body>\S(?:.*?\S)?)_(?![0-9A-Za-z]))~su';
 
-	private const SAFE_URL      = '~^(?:https?:|mailto:|#|/|\./|\.\./|[^:/?#]*(?:[/?#]|$))~iuD';
+	private const SAFE_URL      = '~^(?:https?:|mailto:|#|/|\./|\.\./|[^:/?#]*(?:[/?#]|$))~iD';
 	private const ISOLATED_URL  = '~^(\s*https?:)//([^\s<>"]+\s*)$~mu';
 	private const ATTR_ESCAPE   = '~\\\\\\\\|\\\\"|--|<|>|&~';
 	private const ATTR_REPLACES = array(
@@ -454,9 +454,9 @@ final class Markdown {
 		return htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 	}
 
-	/** Escape prose: a `[` that could open a shortcode name is neutralised, other brackets stay. */
+	/** Escape prose: a `[` that could open a shortcode name, here or in what comes right after it, is neutralised. */
 	private static function escape_prose( string $text ): string {
-		return (string) preg_replace( '~\[(?=[A-Za-z0-9_-])~', '&#91;', self::escape_text( $text ) );
+		return (string) preg_replace( '~\[(?=[A-Za-z0-9_-]|$)~D', '&#91;', self::escape_text( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 	}
 
 	/** Escape a code span, including `[`, which would otherwise open a shortcode. */
@@ -474,10 +474,10 @@ final class Markdown {
 		return (string) preg_replace( self::ISOLATED_URL, '$1&#47;&#47;$2', self::escape_inline_code( $text ) );
 	}
 
-	/** The URL if it is safe in an href or src, else null. */
+	/** The URL if it is safe in an href or src, else null. In a relative one `:` is coded: kses cuts all before it, unless that holds `/?`. */
 	private static function safe_url( string $url ): ?string {
-		$candidate = self::strip( $url );
-		if ( '' === $candidate ) {
+		$candidate = self::strip( html_entity_decode( $url, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		if ( '' === $candidate || preg_match( '~[\x00-\x20\x7F]~', $candidate ) ) {
 			return null;
 		}
 		// Browsers read `\` as `/`, so `//host` in any spelling leaves the site.
@@ -485,7 +485,7 @@ final class Markdown {
 		if ( '\\' === $candidate[0] || '//' === substr( str_replace( '\\', '/', $candidate ), 0, 2 ) ) {
 			return null;
 		}
-		return preg_match( self::SAFE_URL, $candidate ) ? $candidate : null;
+		return preg_match( self::SAFE_URL, $candidate ) ? (string) preg_replace( '~^(?:https?:|mailto:|[^:&]*/\?).*(*SKIP)(*FAIL)|:|&(?:colon;|#0*58;?|#x0*3a;?)~i', '%3A', $candidate ) : null;
 	}
 
 	// --- inline ---
@@ -495,7 +495,7 @@ final class Markdown {
 		$cursor = 0;
 		if ( false === preg_match_all( self::INLINE, $text, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL ) ) {
 			// The scan gave up (backtracking): keep the words as escaped prose.
-			return self::strip( self::escape_prose( $text ) );
+			return trim( self::escape_prose( $text ) );
 		}
 		foreach ( $matches as $match ) {
 			$flat   = array_map( static fn( $g ) => is_array( $g ) ? $g[0] : null, $match );
@@ -505,7 +505,7 @@ final class Markdown {
 			$cursor = $pos + strlen( $match[0][0] );
 		}
 		$out .= self::escape_prose( substr( $text, $cursor ) );
-		return self::strip( $out );
+		return trim( $out ); // Not strip(): a `&nbsp;` someone wrote at the edge stays.
 	}
 
 	/** @param array<string,?string> $m Named groups of one inline match. */

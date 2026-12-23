@@ -470,6 +470,73 @@ class MarkdownTest extends TestCase {
 		$this->assertSame( serialize_blocks( $parsed ), $markup );
 	}
 
+	/** @dataProvider addresses_with_a_colon */
+	public function test_an_address_with_a_colon_is_saved_as_it_was_meant( string $sent, string $saved ): void {
+		$markup = wp_kses_post( Markdown::to_blocks( "[a]($sent)" ) );
+		$this->assertStringContainsString( '<a href="' . $saved . '">a</a>', $markup );
+	}
+
+	public static function addresses_with_a_colon(): array {
+		return array(
+			'a time'             => array( '/search?time=10:30', '/search?time=10%3A30' ),
+			'an address in one'  => array( '/a?u=https://x.example', '/a?u=https%3A//x.example' ),
+			'as a code'          => array( '/a?u=https&colon;//x.example', '/a?u=https%3A//x.example' ),
+			'a double code'      => array( '/a?u=https&amp;colon;//x.example', '/a?u=https%3A//x.example' ),
+			'one with a number'  => array( '/a?u=https&amp;#58;//x.example', '/a?u=https%3A//x.example' ),
+			'a short one'        => array( '/a?u=https&amp;#x03a//x.example', '/a?u=https%3A//x.example' ),
+			'a highlighted word' => array( '/?p=5#:~:text=pricing', '/?p=5#:~:text=pricing' ),
+			'a page in a folder' => array( 'blog/?t=10:30&u=https://x.example', 'blog/?t=10:30&amp;u=https://x.example' ),
+			'two of them'        => array( 'page/a:b:c', 'page/a%3Ab%3Ac' ),
+			'an anchor'          => array( '#note:1', '#note%3A1' ),
+			'a full address'     => array( 'https://example.com:8080/a?t=10:30', 'https://example.com:8080/a?t=10:30' ),
+			'in capitals'        => array( 'HTTPS://example.com/a?t=10:30', 'https://example.com/a?t=10:30' ),
+			'an email'           => array( 'mailto:me@example.com?subject=Re:you', 'mailto:me@example.com?subject=Re:you' ),
+			'nothing to change'  => array( '/a?b=c#d', '/a?b=c#d' ),
+		);
+	}
+
+	/** @dataProvider character_codes */
+	public function test_a_character_code_outside_code_is_its_character( string $markdown, string $html ): void {
+		$markup = Markdown::to_blocks( $markdown );
+		$this->assertStringContainsString( $html, $markup );
+		$this->assert_balanced( $markup );
+		$this->assertSame( 2, $this->delimiter_count( $markup ), 'One block, opened and closed.' );
+	}
+
+	public static function character_codes(): array {
+		return array(
+			'what get-post returns'    => array( 'Tom &amp; Ann&#039;s shop &#091;open late].', '<p>Tom &amp; Ann&#039;s shop &#91;open late].</p>' ),
+			'the same, typed'          => array( "Tom & Ann's shop [open late].", '<p>Tom &amp; Ann&#039;s shop &#91;open late].</p>' ),
+			'hex and named'            => array( 'Caf&#xE9; &copy; &quot;Tom&quot;', '<p>Café © &quot;Tom&quot;</p>' ),
+			'once only'                => array( 'Type &amp;lt; here', '<p>Type &amp;lt; here</p>' ),
+			'unknown or unfinished'    => array( 'A &bogus; &copy B &#0; & C', '<p>A &amp;bogus; &amp;copy B &amp;#0; &amp; C</p>' ),
+			'a tag stays text'         => array( 'x &lt;script&gt;y', '<p>x &lt;script&gt;y</p>' ),
+			'a block stays text'       => array( 'x &lt;!-- wp:html --&gt;', '<p>x &lt;!-- wp:html --&gt;</p>' ),
+			'a shortcode stays text'   => array( 'x &#91;gallery]', '<p>x &#91;gallery]</p>' ),
+			'not a list or a heading'  => array( '&#45; one', '<p>- one</p>' ),
+			'not bold'                 => array( '&#42;&#42;one&#42;&#42;', '<p>**one**</p>' ),
+			'not a link'               => array( '&#91;a](https://example.com)', '<p>&#91;a](https://example.com)</p>' ),
+			'inside bold and a link'   => array( '**a &amp; b**, [c &amp; d](https://example.com)', '<strong>a &amp; b</strong>, <a href="https://example.com">c &amp; d</a>' ),
+			'in a heading'             => array( '## Q &amp; A', '<h2 class="wp-block-heading">Q &amp; A</h2>' ),
+			'in a web address'         => array( '[a](https://example.com/?x=1&amp;y=2)', '<a href="https://example.com/?x=1&amp;y=2">a</a>' ),
+			'in an image'              => array( '![a &amp; b](https://example.com/i.png?x=1&amp;y=2)', 'src="https://example.com/i.png?x=1&amp;y=2" alt="a &amp; b"' ),
+			'code is as typed'         => array( 'Write `&amp;`', '<p>Write <code>&amp;amp;</code></p>' ),
+			'a code block is as typed' => array( "```\n&amp;\n```", '<code>&amp;amp;</code>' ),
+			'a letter like an s'       => array( "[a](http\u{17F}://evil.example/x)", '<p>a</p>' ),
+			'a hidden bad address'     => array( '[a](javascript&#58;alert)', '<p>a</p>' ),
+			'one more'                 => array( '[a](&#106;avascript&colon;alert)', '<p>a</p>' ),
+			'one split by a line'      => array( '[a](java&#10;script&#58;alert)', '<p>a</p>' ),
+			'one split by a tab'       => array( '[a](/&Tab;/evil.example)', '<p>a</p>' ),
+			'another site, hidden'     => array( '[a](&#47;/evil.example)', '<p>a</p>' ),
+			'a shortcode in two parts' => array( '&#91;[gallery id=1](javascript:x)]', '<p>&#91;gallery id=1]</p>' ),
+			'one with no address'      => array( 'x &#91;[gallery]()]', '<p>x &#91;gallery]</p>' ),
+			'one after bold'           => array( '**a &#91;**[gallery]()]', '<strong>a &#91;</strong>gallery]' ),
+			'a spacer'                 => array( '&nbsp;', "<p>\u{a0}</p>" ),
+			'an indent'                => array( '&nbsp;&nbsp;In', "<p>\u{a0}\u{a0}In</p>" ),
+			'out of the attribute'     => array( '[a](https://example.com/&quot;onclick=x)', 'href="https://example.com/&quot;onclick=x"' ),
+		);
+	}
+
 	/**
 	 * The markup with only spelling kses may change between WordPress versions made uniform: a void element's closing
 	 * slash, the order of a tag's attributes, and zero padding in numeric entities. 7.1's kses writes `<hr />`, `&#039;`
